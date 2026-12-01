@@ -1,0 +1,240 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model AdminAccount {
+  id             Int              @id @default(autoincrement())
+  name           String           @default("")
+  active         Boolean          @default(true)
+  role           String           @default("admin")
+  coachId        Int?
+  coach          Coach?           @relation(fields: [coachId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  students       AccountStudent[]
+  email          String           @unique
+  passwordHash   String?
+  recoveryDigest String?
+  recoveryUntil  DateTime?
+  sessions       AdminSession[]
+}
+
+model AccountStudent {
+  accountId Int
+  studentId Int
+  account   AdminAccount @relation(fields: [accountId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  student   Student      @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([accountId, studentId])
+}
+
+model AdminSession {
+  adminId   Int          @default(1)
+  admin     AdminAccount @relation(fields: [adminId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  digest    String       @id
+  expiresAt DateTime
+
+  @@index([adminId])
+}
+
+model Contact {
+  id       Int       @id @default(autoincrement())
+  phone    String    @unique
+  students Student[]
+}
+
+model Student {
+  accounts   AccountStudent[]
+  id         Int              @id @default(autoincrement())
+  name       String
+  kind       String
+  gender     String?
+  birthPlace String
+  birthDate  String
+  guardian   String?
+  address    String?
+  contactId  Int
+  contact    Contact          @relation(fields: [contactId], references: [id])
+  answers    Json
+  createdAt  DateTime         @default(now())
+  passes     Pass[]
+  bookings   Booking[]
+}
+
+model Plan {
+  reservations ServiceReservation[]
+  id           Int                  @id @default(autoincrement())
+  program      String
+  name         String               @unique
+  credits      Int
+  days         Int?
+  price        Int
+  capacity     Int
+  enabled      Boolean              @default(true)
+  duration     Int?
+  description  String               @default("")
+}
+
+model Pass {
+  access     String    @default("active")
+  blockedOn  String?
+  id         Int       @id @default(autoincrement())
+  studentId  Int
+  student    Student   @relation(fields: [studentId], references: [id])
+  program    String
+  name       String
+  credits    Int
+  remaining  Int
+  price      Int
+  start      String
+  end        String?
+  bookings   Booking[]
+  invoices   Invoice[]
+  requestKey String?   @unique
+
+  @@unique([id, studentId])
+  @@index([studentId])
+}
+
+model Lesson {
+  id              Int       @id @default(autoincrement())
+  program         String
+  coach           String
+  instructor      Coach     @relation(fields: [coach], references: [name], onUpdate: Cascade)
+  location        String    @default("Kolam Renang Singampon")
+  duration        Int       @default(60)
+  groupName       String    @default("")
+  material        String    @default("")
+  notes           String    @default("")
+  reportVersion   Int       @default(0)
+  coachAttendance String    @default("scheduled")
+  date            String
+  time            String
+  capacity        Int
+  bookings        Booking[]
+
+  @@unique([coach, date, time])
+}
+
+model Booking {
+  confirmedAt DateTime?
+  confirmBy   DateTime?
+  replacesId  Int?            @unique
+  replaces    Booking?        @relation("MovedBooking", fields: [replacesId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  replacement Booking?        @relation("MovedBooking")
+  id          Int             @id @default(autoincrement())
+  lessonId    Int
+  lesson      Lesson          @relation(fields: [lessonId], references: [id])
+  studentId   Int
+  student     Student         @relation(fields: [studentId], references: [id])
+  passId      Int
+  pass        Pass            @relation(fields: [passId, studentId], references: [id, studentId])
+  status      String          @default("scheduled")
+  reportedAt  DateTime?
+  evaluation  SwimEvaluation?
+  progress    String          @default("")
+  charged     Boolean         @default(false)
+  version     Int             @default(0)
+  changes     Change[]
+
+  @@unique([lessonId, studentId])
+  @@index([confirmBy])
+}
+
+model Change {
+  id        Int      @id @default(autoincrement())
+  bookingId Int
+  booking   Booking  @relation(fields: [bookingId], references: [id])
+  before    String
+  after     String
+  delta     Int
+  balance   Int
+  at        DateTime @default(now())
+}
+
+model Coach {
+  reservations  ServiceReservation[]
+  accounts      AdminAccount[]
+  id            Int                  @id @default(autoincrement())
+  name          String               @unique
+  qualification String               @default("")
+  license       String               @default("")
+  specialties   String               @default("")
+  active        Boolean              @default(true)
+  lessons       Lesson[]
+}
+
+model ClubSettings {
+  id              Int    @id
+  name            String @default("Fun Swimming Course")
+  location        String @default("Kolam Renang Singampon")
+  reminderChannel String @default("dashboard")
+  reminderDays    Int    @default(7)
+  color           String @default("#3559cc")
+}
+
+model Invoice {
+  id            Int                 @id @default(autoincrement())
+  reservationId Int?                @unique
+  reservation   ServiceReservation? @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  requestKey    String?             @unique
+  passId        Int?
+  pass          Pass?               @relation(fields: [passId], references: [id], onDelete: Restrict)
+  amount        Int
+  issued        String
+  due           String
+  cancelled     String              @default("")
+  payments      Payment[]
+
+  @@index([passId])
+}
+
+model Payment {
+  id         Int     @id @default(autoincrement())
+  invoiceId  Int
+  invoice    Invoice @relation(fields: [invoiceId], references: [id])
+  amount     Int
+  date       String
+  method     String
+  reference  String  @default("")
+  requestKey String  @unique
+  voidReason String  @default("")
+
+  @@index([invoiceId])
+}
+
+// Purchase terms and contact details are captured at the time of booking.
+model ServiceReservation {
+  id          Int      @id @default(autoincrement())
+  invoice     Invoice?
+  planId      Int?
+  catalogPlan Plan?    @relation(fields: [planId], references: [id], onDelete: Restrict)
+  coachId     Int?
+  instructor  Coach?   @relation(fields: [coachId], references: [id], onDelete: Restrict)
+  name        String
+  guardian    String
+  phone       String
+  date        String
+  time        String
+  location    String
+  notes       String
+  coach       String
+  plan        String
+  program     String
+  credits     Int
+  days        Int?
+  price       Int
+}
+
+model SwimEvaluation {
+  bookingId Int     @id
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  exercise  String?
+  next      String?
+  breathing Int?
+  floating  Int?
+  movement  Int?
+}

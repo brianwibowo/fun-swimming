@@ -1,0 +1,802 @@
+import React, { useState } from "react";
+import {
+  dayInJakarta,
+  endDate,
+  questions,
+  statuses,
+  type Status,
+} from "../../shared/workflow";
+import {
+  api,
+  displayDate,
+  rupiah,
+  type Desk,
+  type Detail,
+  type Lesson,
+  type Plan,
+  type Pass,
+} from "./model";
+
+type RecordValues = Record<string, string>;
+type FormProps = {
+  children?: React.ReactNode;
+  submit: (v: RecordValues) => Promise<void>;
+  label?: string;
+  disabled?: boolean;
+};
+export function Form({
+  children,
+  submit,
+  label = "Simpan",
+  disabled = false,
+}: FormProps) {
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const values = Object.fromEntries(
+          new FormData(e.currentTarget),
+        ) as RecordValues;
+        setError("");
+        setBusy(true);
+        try {
+          await submit(values);
+        } catch (e) {
+          setError((e as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {children}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="form-foot">
+        <button disabled={busy || disabled} className="primary">
+          {busy ? "Menyimpan…" : label}
+        </button>
+      </div>
+    </form>
+  );
+}
+export function SelectAttendance({
+  lessons,
+  open,
+}: {
+  lessons: Lesson[];
+  open: (id: number) => void;
+}) {
+  const today = dayInJakarta();
+  const choices = [...lessons].sort(
+    (a, b) =>
+      Number(b.date === today) - Number(a.date === today) ||
+      Math.abs(Date.parse(a.date) - Date.parse(today)) -
+        Math.abs(Date.parse(b.date) - Date.parse(today)) ||
+      a.time.localeCompare(b.time),
+  );
+  if (!choices.length)
+    return <p className="inset">Belum ada jadwal latihan.</p>;
+  return (
+    <Form label="Buka daftar hadir" submit={async (v) => open(+v.lesson)}>
+      <Field label="Pilih sesi latihan">
+        <select name="lesson">
+          {choices.map((l) => (
+            <option key={l.id} value={l.id}>
+              {displayDate(l.date)} · {l.time} · {l.groupName || l.program} ·{" "}
+              {l.coach}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </Form>
+  );
+}
+export function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+type Saved = (message: string, id?: number) => Promise<void>;
+export function Register({
+  saved,
+  initial,
+}: {
+  saved: Saved;
+  initial?: Detail;
+}) {
+  const [kind, setKind] = useState<"child" | "adult">(initial?.kind ?? "child"),
+    [birth, setBirth] = useState(initial?.birthDate ?? "");
+  const today = dayInJakarta();
+  let age = Number(today.slice(0, 4)) - Number(birth.slice(0, 4));
+  if (today.slice(5) < birth.slice(5)) age--;
+  return (
+    <Form
+      label={initial ? "Simpan profil" : "Daftarkan murid"}
+      submit={async (v) => {
+        const answers = Object.fromEntries(
+          questions[kind].map((q) => [q.key, v[q.key] || ""]),
+        );
+        const result = await api<{ id: number }>(
+          initial ? "students/" + initial.id : "students",
+          initial ? "PUT" : "POST",
+          {
+            kind,
+            name: v.name,
+            birthPlace: v.place,
+            gender: v.gender || null,
+            birthDate: v.birth,
+            guardian: v.guardian,
+            address: v.address,
+            phone: v.phone,
+            answers,
+          },
+        );
+        await saved(
+          initial ? "Profil diperbarui." : "Murid berhasil didaftarkan.",
+          result.id,
+        );
+      }}
+    >
+      <div className="switcher">
+        {(["child", "adult"] as const).map((k) => (
+          <button
+            type="button"
+            key={k}
+            aria-pressed={kind === k}
+            onClick={() => setKind(k)}
+          >
+            {k === "child" ? "Anak" : "Dewasa / Lansia"}
+          </button>
+        ))}
+      </div>
+      <Field label="Nama lengkap">
+        <input
+          name="name"
+          defaultValue={initial?.name ?? ""}
+          required
+          maxLength={180}
+        />
+      </Field>
+      <div className="pair">
+        <Field label="Tempat lahir">
+          <input
+            name="place"
+            defaultValue={initial?.birthPlace ?? ""}
+            required
+          />
+        </Field>
+        <Field label="Tanggal lahir">
+          <input
+            type="date"
+            name="birth"
+            defaultValue={initial?.birthDate ?? ""}
+            max={today}
+            min="1900-01-01"
+            onInput={(e) => setBirth(e.currentTarget.value)}
+            required
+          />
+        </Field>
+      </div>
+      <Field label="Jenis kelamin">
+        <select name="gender" defaultValue={initial?.gender ?? ""}>
+          <option value="">Belum diisi</option>
+          <option>Laki-laki</option>
+          <option>Perempuan</option>
+        </select>
+      </Field>
+      {birth && age >= 0 && <small>Usia saat ini {age} tahun</small>}
+      {kind === "child" && (
+        <Field label="Nama orang tua / wali">
+          <input
+            name="guardian"
+            defaultValue={initial?.guardian ?? ""}
+            required
+          />
+        </Field>
+      )}
+      <Field
+        label={
+          kind === "child" ? "WhatsApp orang tua / wali" : "Nomor WhatsApp"
+        }
+      >
+        <input
+          type="tel"
+          name="phone"
+          defaultValue={initial?.contact.phone ?? ""}
+          placeholder="08…"
+          required
+        />
+      </Field>
+      {kind === "child" && (
+        <Field label="Alamat">
+          <textarea
+            name="address"
+            defaultValue={initial?.address ?? ""}
+            required
+            rows={2}
+          />
+        </Field>
+      )}
+      <h3>Informasi dari {kind === "child" ? "wali" : "peserta"}</h3>
+      <p className="subtle">
+        Isian yang belum dijawab di WhatsApp bisa dikosongkan.
+      </p>
+      <section key={kind}>
+        {questions[kind].map((q) => (
+          <Field key={q.key} label={q.label}>
+            {q.choices ? (
+              <select name={q.key} defaultValue={initial?.answers[q.key] ?? ""}>
+                <option value="">Belum diisi</option>
+                {q.choices.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            ) : (
+              <textarea
+                defaultValue={initial?.answers[q.key] ?? ""}
+                name={q.key}
+                rows={2}
+                maxLength={1500}
+              />
+            )}
+          </Field>
+        ))}
+      </section>
+    </Form>
+  );
+}
+export function Issue({
+  desk,
+  studentId,
+  initialPlanId,
+  previous,
+  saved,
+}: {
+  desk: Desk;
+  studentId?: number;
+  initialPlanId?: number;
+  previous?: Pass;
+  saved: Saved;
+}) {
+  const plans = desk.plans.filter((p) => p.enabled);
+  const [requestKey] = useState(() => crypto.randomUUID());
+  const renewal =
+    previous &&
+    (plans.find((p) => p.name === previous.name) ??
+      plans.find((p) => p.program === previous.program));
+  const defaultStart =
+    previous?.end && previous.remaining && previous.end >= dayInJakarta()
+      ? endDate(previous.end, 2)!
+      : dayInJakarta();
+  const [planId, setPlanId] = useState(
+      initialPlanId ?? renewal?.id ?? (previous ? 0 : plans[0]?.id),
+    ),
+    [start, setStart] = useState(defaultStart);
+  const p = desk.plans.find((x) => x.id === planId);
+  const end = p && start ? endDate(start, p.days) : null;
+  return (
+    <Form
+      label="Aktifkan paket"
+      submit={async (v) => {
+        await api("passes", "POST", {
+          studentId: studentId ?? Number(v.student),
+          requestKey,
+          bill: { amount: Number(v.amount), due: v.due },
+          planId: Number(v.planId),
+          start: v.start,
+        });
+        await saved(
+          "Paket dan invoice tersimpan.",
+          studentId ?? Number(v.student),
+        );
+      }}
+    >
+      {studentId && (
+        <p className="inset">
+          <b>{desk.students.find((s) => s.id === studentId)?.name}</b>
+          {previous && " · Perpanjangan " + previous.name}
+        </p>
+      )}
+      {!studentId && (
+        <Field label="Murid">
+          <select name="student" required defaultValue="">
+            <option value="">Pilih murid</option>
+            {desk.students.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name} · #{s.id}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <Field label="Paket dari katalog">
+        <select
+          name="planId"
+          required
+          value={planId}
+          onChange={(e) => setPlanId(+e.target.value)}
+        >
+          <option value="">Pilih paket</option>
+          {plans.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Tanggal mulai">
+        <input
+          type="date"
+          required
+          name="start"
+          defaultValue={defaultStart}
+          onInput={(e) => setStart(e.currentTarget.value)}
+        />
+      </Field>
+      <div className="pair">
+        <Field label="Tagihan murid ini (Rp)">
+          <input
+            key={planId}
+            type="number"
+            name="amount"
+            min="0"
+            max="2000000000"
+            defaultValue={
+              p &&
+              !["Privat Silver", "Privat Bronze", "Ekstrakurikuler"].includes(
+                p.program,
+              )
+                ? p.price
+                : ""
+            }
+            required
+          />
+        </Field>
+        <Field label="Jatuh tempo invoice">
+          <input
+            type="date"
+            name="due"
+            min={dayInJakarta()}
+            defaultValue={dayInJakarta()}
+            required
+          />
+        </Field>
+      </div>
+      {p && (
+        <div className="inset">
+          <b>{p.credits} sesi per peserta</b>
+          <p>
+            {end ? "Berlaku s.d. " + displayDate(end) : "Tanpa batas tanggal"} ·
+            Harga katalog {rupiah(p.price)}
+          </p>
+        </div>
+      )}
+    </Form>
+  );
+}
+export function EditPlan({ plan: p, saved }: { plan?: Plan; saved: Saved }) {
+  return (
+    <Form
+      label="Simpan paket"
+      submit={async (v) => {
+        await api(p ? "plans/" + p.id : "plans", p ? "PUT" : "POST", {
+          program: v.program,
+          enabled: v.enabled === "on",
+          description: v.description,
+          duration: v.duration ? +v.duration : null,
+          name: v.name,
+          credits: +v.credits,
+          capacity: +v.capacity,
+          price: +v.price,
+          days: v.days ? +v.days : null,
+        });
+        await saved("Katalog diperbarui.");
+      }}
+    >
+      <p className="subtle">
+        Perubahan berlaku untuk paket dan pertemuan yang dibuat berikutnya.
+      </p>
+      {!p && (
+        <Field label="Program">
+          <input name="program" required placeholder="Contoh: Privat Gold" />
+        </Field>
+      )}
+      <Field label="Deskripsi">
+        <textarea name="description" defaultValue={p?.description} />
+      </Field>
+      <Field label="Durasi (menit)">
+        <input
+          name="duration"
+          type="number"
+          min="1"
+          max="720"
+          defaultValue={p?.duration ?? ""}
+        />
+      </Field>
+      <label>
+        <input
+          type="checkbox"
+          name="enabled"
+          defaultChecked={p?.enabled ?? true}
+        />{" "}
+        Tersedia untuk pendaftaran baru
+      </label>
+      <Field label="Nama paket">
+        <input name="name" defaultValue={p?.name} required />
+      </Field>
+      {(
+        [
+          ["credits", "Jumlah sesi", p?.credits ?? 4, 1, 1000],
+          ["capacity", "Kapasitas pertemuan", p?.capacity ?? 1, 1, 200],
+          ["price", "Harga katalog (Rp)", p?.price, 0, 2000000000],
+          ["days", "Masa berlaku (hari, opsional)", p?.days, 1, 3650],
+        ] as const
+      ).map(([name, label, v, min, max]) => (
+        <Field key={name} label={label}>
+          <input
+            name={name}
+            type="number"
+            min={min}
+            max={max}
+            required={name !== "days"}
+            defaultValue={v ?? ""}
+          />
+        </Field>
+      ))}
+    </Form>
+  );
+}
+export function NewLesson({
+  desk,
+  saved,
+  lesson,
+}: {
+  desk: Desk;
+  saved: Saved;
+  lesson?: Lesson;
+}) {
+  const plans = desk.plans.filter((p) => p.enabled);
+  const [plan, setPlan] = useState(plans[0]?.id);
+  const p = plans.find((p) => p.id === plan);
+  return (
+    <Form
+      label={lesson ? "Simpan jadwal" : "Buat pertemuan"}
+      submit={async (v) => {
+        const l = await api<Lesson>(
+          lesson ? "lessons/" + lesson.id : "lessons",
+          lesson ? "PUT" : "POST",
+          {
+            ...(!lesson ? { planId: Number(v.plan) } : {}),
+            coach: v.coach,
+            date: v.date,
+            time: v.time,
+            duration: +v.duration,
+            groupName: v.groupName,
+            location: v.location,
+          },
+        );
+        await saved("Jadwal tersimpan.", l.id);
+      }}
+    >
+      {lesson ? (
+        <p className="inset">
+          {lesson.program} · {lesson.capacity} peserta
+        </p>
+      ) : (
+        <Field label="Program dan kapasitas">
+          <select
+            name="plan"
+            required
+            value={plan}
+            onChange={(e) => setPlan(+e.target.value)}
+          >
+            {plans.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} · {p.capacity} peserta
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <Field label="Kelompok (opsional)">
+        <input
+          name="groupName"
+          defaultValue={lesson?.groupName}
+          placeholder="Contoh: Grup Anak A"
+        />
+      </Field>
+      <Field label="Nama pelatih">
+        <input
+          name="coach"
+          required
+          list="coaches"
+          defaultValue={lesson?.coach}
+        />
+        <datalist id="coaches">
+          {desk.coaches
+            .filter((c) => c.active)
+            .map((c) => (
+              <option key={c.id}>{c.name}</option>
+            ))}
+        </datalist>
+      </Field>
+      <Field label="Lokasi">
+        <input
+          name="location"
+          required
+          defaultValue={lesson?.location ?? desk.settings.location}
+        />
+      </Field>
+      <div className="pair">
+        <Field label="Tanggal">
+          <input
+            type="date"
+            name="date"
+            required
+            defaultValue={lesson?.date ?? dayInJakarta()}
+          />
+        </Field>
+        <Field label="Mulai (WIB)">
+          <input type="time" name="time" required defaultValue={lesson?.time} />
+        </Field>
+      </div>
+      <Field label="Durasi (menit)">
+        <input
+          key={plan}
+          type="number"
+          min="1"
+          max="720"
+          name="duration"
+          required
+          defaultValue={lesson?.duration ?? p?.duration ?? 60}
+        />
+      </Field>
+    </Form>
+  );
+}
+function canConfirm(b: Lesson["bookings"][number]) {
+  return (
+    b.status === "scheduled" &&
+    b.pass.access === "active" &&
+    !b.confirmedAt &&
+    !!b.confirmBy &&
+    Date.parse(b.confirmBy) > Date.now()
+  );
+}
+export function Attendance({
+  desk,
+  lesson: l,
+  refresh,
+  openStudent,
+}: {
+  desk?: Desk;
+  lesson: Lesson;
+  refresh: Saved;
+  openStudent?: (id: number) => void;
+}) {
+  const [draft, setDraft] = useState<Record<number, Status>>({});
+  const match = (p: Pass) =>
+    p.program === l.program &&
+    p.access === "active" &&
+    p.remaining > 0 &&
+    p.start <= l.date &&
+    (!p.end || p.end >= l.date) &&
+    !l.bookings.some((b) => b.studentId === p.studentId);
+  const options = desk?.passes.filter(match) ?? [];
+  const occupied = l.bookings.filter(
+    (b) => !["cancelled", "moved"].includes(b.status),
+  ).length;
+  return (
+    <>
+      <p className="subtle">
+        {displayDate(l.date)} · {l.time} WIB · {l.coach}
+      </p>
+      <h3>
+        Daftar hadir{" "}
+        <span className="count">
+          {occupied}/{l.capacity}
+        </span>
+      </h3>
+      {
+        <Form
+          label="Simpan kehadiran"
+          submit={async (v) => {
+            const entries = l.bookings
+              .filter((b) => draft[b.id] && draft[b.id] !== b.status)
+              .map((b) => ({
+                bookingId: b.id,
+                status: draft[b.id],
+                version: b.version,
+              }));
+            if (entries.length || v.coachStatus !== l.coachAttendance)
+              await api("lessons/" + l.id + "/attendance", "PUT", {
+                entries,
+                coachStatus: v.coachStatus,
+                previousCoachStatus: l.coachAttendance,
+              });
+            setDraft({});
+            await refresh("Kehadiran tersimpan.", l.id);
+          }}
+        >
+          <Field label={"Kehadiran pelatih · " + l.coach}>
+            <select name="coachStatus" defaultValue={l.coachAttendance}>
+              {(["scheduled", "present", "excused", "absent"] as const).map(
+                (k) => (
+                  <option key={k} value={k}>
+                    {statuses[k]}
+                  </option>
+                ),
+              )}
+            </select>
+          </Field>
+          {l.bookings.map((b) => (
+            <div className="roster" key={b.id}>
+              <div>
+                {openStudent ? (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => openStudent(b.studentId)}
+                  >
+                    {b.student.name}
+                  </button>
+                ) : (
+                  <strong>{b.student.name}</strong>
+                )}
+                <small>
+                  {b.pass.name} · sisa {b.pass.remaining} sesi
+                  {b.confirmedAt && " · Terkonfirmasi"}
+                </small>
+              </div>
+              <select
+                aria-label={"Kehadiran " + b.student.name}
+                disabled={!!b.replacement}
+                value={draft[b.id] ?? b.status}
+                onChange={(e) =>
+                  setDraft({ ...draft, [b.id]: e.target.value as Status })
+                }
+              >
+                {Object.entries(statuses).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </Form>
+      }
+      {desk && l.bookings.some(canConfirm) && (
+        <details>
+          <summary>Catat konfirmasi WhatsApp</summary>
+          {l.bookings.filter(canConfirm).map((b) => (
+            <Form
+              key={b.id}
+              label={"Konfirmasi · " + b.student.name}
+              submit={async () => {
+                await api("bookings/" + b.id + "/confirm", "POST");
+                await refresh("Konfirmasi tercatat.", l.id);
+              }}
+            />
+          ))}
+        </details>
+      )}
+      {desk && l.bookings.filter((b) => !b.replacement).length > 0 && (
+        <details>
+          <summary>Pindahkan peserta ke pertemuan lain</summary>
+          <MoveBooking desk={desk} lesson={l} refresh={refresh} />
+        </details>
+      )}
+      {desk && occupied < l.capacity && (
+        <>
+          <h3>Tambahkan peserta</h3>
+          {options.length ? (
+            <Form
+              label="Masukkan ke jadwal"
+              submit={async (v) => {
+                await api("lessons/" + l.id + "/bookings", "POST", {
+                  passId: +v.pass,
+                });
+                await refresh("Peserta masuk jadwal.", l.id);
+              }}
+            >
+              <Field label="Peserta dengan paket yang sesuai">
+                <select name="pass">
+                  {options.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {desk.students.find((s) => s.id === p.studentId)?.name} ·{" "}
+                      {p.name} #{p.id} · sisa {p.remaining}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </Form>
+          ) : (
+            <p className="inset">
+              Belum ada peserta lain dengan paket aktif yang sesuai pada tanggal
+              ini.
+            </p>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function MoveBooking({
+  desk,
+  lesson,
+  refresh,
+}: {
+  desk: Desk;
+  lesson: Lesson;
+  refresh: Saved;
+}) {
+  const eligible = lesson.bookings.filter((b) => !b.replacement);
+  const [id, setId] = useState(eligible[0]?.id);
+  const b = eligible.find((b) => b.id === id) ?? eligible[0];
+  if (!b) return null;
+  const pass = desk.passes.find((p) => p.id === b.passId)!;
+  const options = desk.lessons.filter(
+    (l) =>
+      l.id !== lesson.id &&
+      l.program === pass.program &&
+      l.date >= pass.start &&
+      (!pass.end || l.date <= pass.end) &&
+      !l.bookings.some((other) => other.studentId === b.studentId) &&
+      l.bookings.filter(
+        (other) => !["moved", "cancelled"].includes(other.status),
+      ).length < l.capacity,
+  );
+  return (
+    <Form
+      label="Simpan pemindahan"
+      submit={async (v) => {
+        await api("bookings/" + b.id + "/move", "POST", {
+          targetId: +v.target,
+          version: b.version,
+        });
+        await refresh("Peserta dipindahkan ke pertemuan pengganti.", +v.target);
+      }}
+    >
+      <Field label="Peserta yang dipindahkan">
+        <select value={b.id} onChange={(e) => setId(+e.target.value)}>
+          {eligible.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.student.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Pertemuan pengganti">
+        <select name="target" required defaultValue="" key={b.id}>
+          <option value="">
+            {options.length
+              ? "Pilih pertemuan"
+              : "Buat jadwal lain yang sesuai paket terlebih dahulu"}
+          </option>
+          {options.map((l) => (
+            <option key={l.id} value={l.id}>
+              {displayDate(l.date)} · {l.time} WIB · {l.coach}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </Form>
+  );
+}

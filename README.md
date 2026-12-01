@@ -1,0 +1,96 @@
+# Fun Swimming Course — ERP admin
+
+Aplikasi internal untuk input WhatsApp, pendaftaran anak atau dewasa/lansia, penerbitan paket, jadwal latihan, absensi, laporan perkembangan, invoice, dan penerimaan pembayaran. UI menggunakan React dan Vite dengan token tema MIT dari Shadcn Admin. NestJS melayani REST API, Prisma menyimpan data di PostgreSQL. Pengguna masuk dengan email dan kata sandi. Dashboard mengikuti peran yang ditetapkan admin. Sesi cookie berlaku 12 jam.
+
+## Akses admin
+
+Email awal adalah `admin@funswim.test`. Untuk instalasi baru, tetapkan `ADMIN_EMAIL` di file `.env` agar admin utama memakai alamat yang diinginkan. Pada startup pertama, API menyimpan hash dari `ADMIN_PASSWORD` di PostgreSQL. Migrasi mempertahankan ID dan sandi akun lama. Alamat login umumnya menjadi `<nama-pengguna>@funswim.test`. Alamat untuk nama lama yang tidak cocok menjadi `akun-<id>@legacy.funswim.test`. Admin dapat melihat daftar alamat di Manajemen pengguna. Setelah admin mengubah kata sandi melalui **Pengaturan → Akun saya → Ganti kata sandi**, perubahan bertahan setelah restart.
+
+Jika admin lupa kata sandi, pengelola server membuat kode sekali pakai. Dari source yang sudah dibangun, jalankan `npm run admin:recover`. Pada VPS jalankan `docker compose exec api npm run admin:recover`. Berikan kode hanya kepada admin melalui kanal pribadi. Pilih **Lupa kata sandi?**, masukkan email, kode dan kata sandi baru. Untuk pengguna lain, tambahkan email, misalnya `npm run admin:recover -- staf@funswim.test`. Kode berlaku 15 menit dan penerbitan kode baru menggantikan kode lama. Penggantian maupun pemulihan kata sandi menutup seluruh sesi akun ini.
+
+Di **Pengaturan → Akun saya**, pengguna dapat mengubah nama tampilan dan kata sandinya. Semua admin dapat membuat admin tambahan, pelatih, siswa dan wali melalui **Manajemen pengguna**. Akun admin pertama dilindungi dari penghapusan dan penonaktifan. Akun staf operasional dari versi sebelumnya mendapat peran Admin. Menonaktifkan pengguna menutup seluruh sesi akun tersebut.
+
+Pelatih ditautkan ke profil pelatih dan mengisi absensi serta laporan pertemuannya sendiri. Siswa ditautkan ke satu profil. Wali dapat memilih satu dari beberapa siswa yang ditautkan admin. Siswa dan wali dapat melihat program, saldo, jadwal, evaluasi dan mencatat kehadiran melalui **Absen sesi ini**.
+
+## Alur operasional
+
+1. Buka **Data murid**. Cari nama, wali, atau nomor WhatsApp sebelum memilih **Daftarkan murid**. Beberapa anak bisa memakai nomor kontak wali yang sama.
+2. Di profil murid, pilih **Tambah paket**, pilih paket dan tanggal mulai, lalu periksa jatah dan masa berlaku. Paket menyimpan salinan ketentuan katalog saat diterbitkan.
+3. Di **Kelas & Jadwal**, buat pertemuan, isi pelatih, tanggal, dan jam WIB. Buka pertemuan dan pilih peserta dengan paket yang cocok. Penjadwalan memakai tempat di kelas dan membiarkan saldo sesi tetap utuh.
+4. Setelah latihan dimulai, pilih status per murid lalu simpan. Seluruh daftar yang diubah dalam sekali simpan diproses dalam satu transaksi. Riwayat pertemuan di profil murid mencatat waktu koreksi, perubahan status, dan saldo setelah setiap perubahan.
+5. Untuk memindahkan jadwal, buka pertemuan asal, pilih **Pindahkan peserta ke pertemuan lain**, lalu simpan. Sistem mengembalikan sesi yang telah terpakai dan mendaftarkan peserta ke jadwal pengganti dalam satu transaksi. Pertemuan pengganti harus masuk dalam masa berlaku paket. Tambahkan paket baru di profil untuk perpanjangan.
+
+6. Di **Report & Progress**, pilih sesi dan murid, tentukan kehadiran, lalu isi materi dan evaluasi. Kehadiran, saldo dan laporan disimpan dalam satu transaksi. Evaluasi dapat dilihat dan dicetak dari profil murid.
+7. Di **Keuangan**, buka nomor invoice untuk mencatat cicilan atau pelunasan. Koreksi penerimaan membutuhkan alasan dan menyimpan riwayat. Invoice yang dibatalkan dapat diganti untuk paket yang sama. Paket lama tanpa invoice bisa ditagihkan manual.
+8. Di **Katalog Layanan**, booking untuk peserta baru atau murid terdaftar membuat invoice. Untuk peserta baru, daftarkan murid lalu tautkan invoice ke profilnya untuk mengaktifkan paket.
+9. Kalender jadwal dan kalender laporan memakai pertemuan yang sama. Dalam **Daily Progress Report**, catat latihan, hasil, target, dan nilai keterampilan untuk murid yang hadir. Siswa dan wali dapat mencetak perkembangan dari portal masing-masing.
+10. Di **Data Pelatih**, isi profil dan lisensi sebelum penugasan. Pelatih nonaktif tetap tercantum di riwayat.
+
+## Aturan awal untuk konfirmasi klien
+
+- **Hadir** memakai satu sesi. **Izin, alpa, dijadwalkan ulang, dibatalkan pelatih**, dan **terjadwal** memakai nol. Koreksi status mengembalikan atau memakai selisih sesi. Aturan debit ada di `shared/workflow.ts`.
+- Alpa membuat paket kedaluwarsa. Pertemuan terjadwal yang belum dikonfirmasi sampai akhir sesi (WIB) diproses otomatis saat API berjalan. Check-in siswa atau wali mencatat hadir dan memakai satu sesi. Admin dapat mencatat konfirmasi WhatsApp lebih awal di daftar hadir. Jadwal historis sebelum migrasi tidak diproses surut.
+- Setelah menerima izin atau permintaan pindah jadwal lewat chat, admin mencatat izin pada pertemuan terkait dan memilih **Keanggotaan → Bekukan**. **Buka kembali** mengaktifkan akses dan mempertahankan saldo. Masa berlaku bertambah sesuai jumlah hari kalender pembekuan. Jika masa berlaku sudah lewat setelah dihitung ulang, admin menentukan tanggal akhir baru.
+- Privat Silver dan Bronze memakai saldo per anak. Harga di katalog merupakan harga yang tertulis di dokumen klien. Admin memasukkan nominal tagihan tiap peserta Silver, Bronze, dan ekstrakurikuler sesuai kesepakatan. Invoice mewakili jumlah yang ditagih, penerimaan dicatat saat pembayaran masuk.
+- Masa 35 hari untuk privat dan grup mencakup tanggal mulai sebagai hari pertama. Program dengan masa berlaku yang belum disebut di katalog memakai tanggal akhir kosong. Kapasitas awal untuk program tanpa angka kapasitas adalah satu peserta. Admin bisa mengubah ketentuan di **Layanan & Paket**.
+- Profil yang baru didaftarkan langsung tersedia untuk proses internal. Ringkasan dibentuk dari data operasional yang tercatat di aplikasi.
+
+## Menjalankan dari source
+
+Gunakan Node.js 24, npm, dan satu database PostgreSQL. Buat file `.env` di root dengan `DATABASE_URL` dan `ADMIN_PASSWORD` minimal 6 karakter. Contoh URL untuk database milik proyek adalah `postgresql://funswim:PASSWORD@127.0.0.1:5432/funswim`. Jaga file ini tetap privat.
+
+```sh
+npm ci
+npm run build
+npm run migrate
+npm start
+```
+
+Di terminal lain jalankan `npm run dev:web -- --host 127.0.0.1 --port 5175`, lalu buka `http://127.0.0.1:5175`. Vite meneruskan permintaan API ke port 3100.
+
+Untuk uji integrasi gunakan `npm test` dengan database lokal khusus pengembangan. Pengujian membuat skema acak, menjalankan migrasi, membuka API di port loopback sementara, dan membersihkan skema itu setelah selesai.
+
+Untuk menguji login, navigasi desktop dan seluler serta interaksi tiap peran di Chromium, jalankan `npx playwright install chromium` lalu `npm run test:browser`. Jika Chrome sudah terpasang, gunakan `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. Uji browser membuat skema dan data demo sementara.
+
+### Pratinjau pada checkout ini
+
+Untuk menyiapkan demo baru, jalankan `npm run demo:seed` setelah build dan migrasi. Seed lokal membuat akun `pelatih@funswim.test`, `siswa@funswim.test`, dan `wali@funswim.test` dengan sandi `secret123`. Pada instalasi demo baru, tetapkan `ADMIN_EMAIL=admin@funswim.test` dan `ADMIN_PASSWORD=secret123` sebelum startup pertama untuk login admin yang sama. Seed dapat dijalankan ulang.
+
+Check-in tersedia selama sesi berlangsung. Untuk demo lokal, `FSC_DEMO_PREVIEW=true` di file `.env` juga membuka check-in jadwal mendatang pada paket aktif. Opsi ini diabaikan pada mode produksi. Pilihan kanal pengingat tersimpan. Pengiriman WhatsApp dan email masih simulasi.
+
+Setiap reservasi memiliki satu identitas di database dan menyimpan rincian transaksi saat pemesanan. Nilai evaluasi terkait ke satu kehadiran. PostgreSQL membatasi skor pada 0–100 dan mengharuskan paket di baris kehadiran menjadi milik siswa yang sama. Jawaban formulir kesehatan tetap berupa dokumen per pendaftaran karena pertanyaannya berbeda untuk anak dan dewasa.
+
+Kata sandi awal admin lokal berasal dari `.env`. Untuk menyalakan kembali database pratinjau setelah komputer dimulai ulang, jalankan perintah berikut dari root proyek, lalu jalankan API dan Vite seperti di atas. Cluster privat ini memakai socket di dalam `.local`.
+
+```sh
+pg_ctl -D .local/postgres -l .local/pg.log -o "-c listen_addresses='' -k '$PWD/.local/pgsocket' -p 55482" start
+```
+
+## Deploy di VPS dengan Docker Compose
+
+Siapkan Docker Engine dengan Compose, arahkan DNS domain ERP ke VPS, dan sediakan port TCP 80 dan 443 untuk Caddy. Salin source ke VPS, lalu dari direktori proyek jalankan:
+
+```sh
+cp .env.example .env
+chmod 600 .env
+```
+
+Isi `FSC_DOMAIN`, `ADMIN_PASSWORD`, dan `POSTGRES_PASSWORD` di file tersebut. Gunakan keluaran `openssl rand -hex 32` untuk kata sandi PostgreSQL agar aman digunakan dalam URL koneksi.
+
+```sh
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=60 api
+```
+
+Buka domain melalui HTTPS. Caddy menyajikan frontend dan memproksikan `/api`. API menunggu PostgreSQL siap dan menerapkan migrasi saat mulai. Data PostgreSQL dan sertifikat TLS berada di volume terpisah. Compose hanya memublikasikan port web.
+
+Untuk membuat backup database sebelum pembaruan:
+
+```sh
+umask 077
+docker compose exec -T db pg_dump -U funswim -d funswim -Fc > "funswim-$(date +%F-%H%M%S).dump"
+```
+
+Simpan salinan terenkripsi di luar VPS dan uji pemulihan ke database terpisah. Penjadwalan backup dan tujuan penyimpanan mengikuti lingkungan VPS.

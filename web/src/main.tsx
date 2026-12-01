@@ -1,0 +1,1128 @@
+import { ServiceBooking, RecentBookings } from "./service-booking";
+import { LessonCalendar } from "./lesson-calendar";
+import { PaginatedList } from "./pagination";
+import { Dialog } from "./dialog";
+import { TableFilters, FilterViews, options } from "./table-filters";
+import React, { useEffect, useRef, useState } from "react";
+import { ThemeProvider } from "next-themes";
+import { ProfileMenu } from "./profile-menu";
+import { ThemeSwitch } from "./theme-switch";
+import { createRoot } from "react-dom/client";
+import { CalendarDays, ListChecks, Menu, Plus, Bell } from "lucide-react";
+import { dayInJakarta, questions, statuses } from "../../shared/workflow";
+import {
+  api,
+  displayDate,
+  type Desk,
+  type Detail,
+  type Session,
+  type Lesson,
+} from "./model";
+import { Attendance, EditPlan, Issue, NewLesson, Register } from "./forms";
+import {
+  AttendancePage,
+  Catalog,
+  Dashboard,
+  Membership,
+  Panel,
+  StudentsTable,
+  groups,
+  pages,
+  passStatus,
+  shortButton,
+  type Page,
+} from "./club-view";
+import { Coaches, CoachForm, Reports, ReportForm } from "./operations";
+import { exportCsv } from "./export";
+import { UserSettings } from "./user-settings";
+import { RolePortal } from "./role-portal";
+import { Login } from "./access";
+import { SelectAttendance } from "./forms";
+import { Finance, InvoiceDetail, NewInvoice, SelectPayment } from "./finance";
+import "@fontsource-variable/plus-jakarta-sans";
+import "./theme/theme.css";
+import "./style.css";
+import "./admin.css";
+
+type Modal =
+  | {
+      type:
+        | "newLesson"
+        | "alerts"
+        | "newPlan"
+        | "newCoach"
+        | "newInvoice"
+        | "newPayment"
+        | "selectAttendance";
+    }
+  | { type: "register" | "anyPass"; planId?: number }
+  | {
+      type:
+        | "detail"
+        | "issue"
+        | "attendance"
+        | "editPlan"
+        | "editCoach"
+        | "editLesson"
+        | "report"
+        | "serviceBooking"
+        | "invoice";
+      id: number;
+      pay?: boolean;
+      passId?: number;
+      planId?: number;
+    };
+function Brand() {
+  return (
+    <div className="brand">
+      <img
+        src="/fsc-logo.webp"
+        alt="Logo Fun Swimming Course"
+        width="178"
+        height="130"
+      />
+      <b>Fun Swimming Course</b>
+      <small>Administrasi klub</small>
+    </div>
+  );
+}
+function Profile({
+  id,
+  issue,
+  updated,
+}: {
+  id: number;
+  issue: () => void;
+  updated: () => Promise<void>;
+}) {
+  const [detail, setDetail] = useState<Detail | null>(null),
+    [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    api<Detail>("students/" + id)
+      .then((d) => {
+        if (live) setDetail(d);
+      })
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  const [editing, setEditing] = useState(false);
+  if (!detail) return <p>{error || "Memuat profil…"}</p>;
+  const d = detail;
+  if (editing)
+    return (
+      <>
+        <button className="secondary" onClick={() => setEditing(false)}>
+          Kembali ke profil
+        </button>
+        <Register
+          initial={d}
+          saved={async () => {
+            setDetail(await api<Detail>("students/" + id));
+            setEditing(false);
+            await updated();
+          }}
+        />
+      </>
+    );
+  return (
+    <>
+      <div className="profile-top">
+        <span className="avatar">{initials(d.name)}</span>
+        <div>
+          <h3>{d.name}</h3>
+          <small>
+            {d.kind === "child" ? "Anak" : "Dewasa / Lansia"} · +
+            {d.contact.phone}
+          </small>
+        </div>
+      </div>
+      <div className="toolbar">
+        {shortButton("Edit profil", () => setEditing(true))}
+        {shortButton("Cetak progres", () => window.print())}
+      </div>
+      <article className="progress-print">
+        <h3>Perkembangan {d.name}</h3>
+        {d.bookings
+          .filter((b) => b.progress)
+          .map((b) => (
+            <p key={b.id}>
+              <b>
+                {displayDate(b.lesson.date)} · {b.lesson.program}
+              </b>
+              <br />
+              {b.progress}
+            </p>
+          ))}
+        {!d.bookings.some((b) => b.progress) && <p>Belum ada evaluasi sesi.</p>}
+      </article>
+      <details>
+        <summary>Data pendaftaran dan jawaban WhatsApp</summary>
+        <dl>
+          <dt>Tempat, tanggal lahir</dt>
+          <dd>
+            {d.birthPlace}, {displayDate(d.birthDate)}
+          </dd>
+          {d.guardian && (
+            <>
+              <dt>Orang tua / wali</dt>
+              <dd>{d.guardian}</dd>
+              <dt>Alamat</dt>
+              <dd>{d.address}</dd>
+            </>
+          )}
+          {questions[d.kind].map((q) => (
+            <React.Fragment key={q.key}>
+              <dt>{q.label}</dt>
+              <dd>{d.answers[q.key] || "Belum diisi"}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      </details>
+      <div className="section-title">
+        <h3>Paket murid</h3>
+        <button className="secondary" onClick={issue}>
+          <Plus size={16} /> Tambah paket
+        </button>
+      </div>
+      {d.passes.length ? (
+        d.passes.map((p) => (
+          <div className="pass" key={p.id}>
+            <div>
+              <b>{p.name}</b>
+              <small>
+                #{p.id} · {displayDate(p.start)}
+                {p.end ? " – " + displayDate(p.end) : " · tanpa batas tanggal"}
+              </small>
+            </div>
+            <span className="badge">
+              {passStatus(p)} · {p.remaining}/{p.credits} sesi
+            </span>
+          </div>
+        ))
+      ) : (
+        <p className="subtle">Belum ada paket.</p>
+      )}
+      <h3>Riwayat pertemuan dan pemakaian</h3>
+      {d.bookings.length ? (
+        d.bookings.map((b) => (
+          <section className="history" key={b.id}>
+            <b>
+              {displayDate(b.lesson.date)} · {b.lesson.time} WIB
+            </b>
+            <small>
+              {b.pass.name} · {statuses[b.status]}
+            </small>
+            {b.changes.map((c) => (
+              <p key={c.id}>
+                {statuses[c.before]} → {statuses[c.after]} ·{" "}
+                {c.delta > 0 ? "+" : ""}
+                {c.delta} sesi · saldo {c.balance}
+                <small>
+                  {new Intl.DateTimeFormat("id-ID", {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                    timeZone: "Asia/Jakarta",
+                  }).format(new Date(c.at))}{" "}
+                  WIB
+                </small>
+              </p>
+            ))}
+          </section>
+        ))
+      ) : (
+        <p className="subtle">Belum ada pertemuan terjadwal.</p>
+      )}
+    </>
+  );
+}
+const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase();
+function Empty({
+  icon: Icon,
+  text,
+}: {
+  icon: typeof CalendarDays;
+  text: string;
+}) {
+  return (
+    <div className="empty">
+      <Icon size={27} strokeWidth={1.6} />
+      <p>{text}</p>
+    </div>
+  );
+}
+function Lessons({
+  items,
+  open,
+}: {
+  items: Lesson[];
+  open: (id: number) => void;
+}) {
+  return items.length ? (
+    <div>
+      {items.map((l) => (
+        <button key={l.id} className="lesson-row" onClick={() => open(l.id)}>
+          <span className="date-tile">
+            <b>{l.date.slice(8)}</b>
+            <small>
+              {new Intl.DateTimeFormat("id-ID", {
+                month: "short",
+                timeZone: "UTC",
+              }).format(new Date(l.date))}
+            </small>
+          </span>
+          <span className="row-main">
+            <strong>{l.groupName || l.program}</strong>
+            <small>
+              {l.time} WIB · {l.coach} · {l.location}
+            </small>
+          </span>
+          <span className="badge">
+            {
+              l.bookings.filter(
+                (b) => !["moved", "cancelled"].includes(b.status),
+              ).length
+            }
+            /{l.capacity} peserta
+          </span>
+        </button>
+      ))}
+    </div>
+  ) : (
+    <Empty icon={CalendarDays} text="Belum ada pertemuan untuk periode ini." />
+  );
+}
+function pageFromUrl(): Page {
+  const key = location.hash.slice(1);
+  return Object.hasOwn(pages, key) ? (key as Page) : "dashboard";
+}
+function App() {
+  const [auth, setAuth] = useState<"loading" | "in" | "out">("loading"),
+    [desk, setDesk] = useState<Desk | null>(null),
+    [page, setPage] = useState<Page>(pageFromUrl),
+    [modal, setModal] = useState<Modal | null>(null);
+  const [notice, setNotice] = useState(""),
+    [error, setError] = useState(""),
+    [query, setQuery] = useState(""),
+    [dateFilter, setFilter] = useState(""),
+    [mobile, setMobile] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  const [scheduleView, setScheduleView] = useState("Kalender");
+  const [catalogView, setCatalogView] = useState("Layanan");
+  const [accountViewVersion, resetAccountView] = useState(0);
+  const [loginMessage, setLoginMessage] = useState("");
+  const generation = useRef(0);
+  const accessChannel = useRef<BroadcastChannel | null>(null);
+  const [compact] = useState(
+    () => localStorage.getItem("fsc:compact") === "yes",
+  );
+  const [program, setProgram] = useState("");
+  const [coachFilter, setCoachFilter] = useState(""),
+    [groupFilter, setGroupFilter] = useState("");
+  const load = async () => {
+    const revision = generation.current;
+    const d = await api<Desk>("desk");
+    if (revision !== generation.current) return;
+    setDesk(d);
+    setAuth("in");
+    setError("");
+  };
+  const clearAccess = (message: string) => {
+    generation.current++;
+    setSession(null);
+    setDesk(null);
+    setAuth("out");
+    setModal(null);
+    setMobile(false);
+    setNotice("");
+    setError("");
+    setQuery("");
+    setLoginMessage(message);
+  };
+  const signOut = (message: string) => {
+    clearAccess(message);
+    accessChannel.current?.postMessage("logout");
+  };
+  const enter = async () => {
+    const revision = generation.current;
+    const { admin } = await api<{
+      admin: Session | null;
+    }>("auth/session");
+    if (generation.current !== revision) return;
+    if (!admin) {
+      clearAccess("");
+      return;
+    }
+    setSession(admin);
+    setLoginMessage("");
+    setPage(pageFromUrl());
+    if (admin.role === "admin") await load();
+    else {
+      setDesk(null);
+      setAuth("in");
+      setError("");
+    }
+  };
+  useEffect(() => {
+    const expired = () =>
+      clearAccess("Sesi Anda telah berakhir. Silakan masuk kembali.");
+    const channel = new BroadcastChannel("fsc-access");
+    accessChannel.current = channel;
+    channel.onmessage = (e) => {
+      if (e.data === "logout")
+        clearAccess("Sesi Anda telah ditutup. Silakan masuk kembali.");
+    };
+    window.addEventListener("fsc:signed-out", expired);
+    void enter().catch((e) => setError(e.message));
+    return () => {
+      accessChannel.current = null;
+      channel.close();
+      window.removeEventListener("fsc:signed-out", expired);
+    };
+  }, []);
+  useEffect(() => {
+    if (!session) return;
+    const expired = () =>
+      clearAccess("Sesi Anda telah berakhir. Silakan masuk kembali.");
+    const expires = new Date(session.expiresAt).getTime();
+    const timer = setTimeout(expired, Math.max(0, expires - Date.now()));
+    let active = true;
+    const check = async () => {
+      if (document.visibilityState !== "visible") return;
+      if (expires <= Date.now()) {
+        expired();
+        return;
+      }
+      try {
+        const result = await api<{
+          admin: Session | null;
+        }>("auth/session");
+        if (!active) return;
+        if (!result.admin) expired();
+        else if (result.admin.id !== session.id) {
+          clearAccess("");
+          await enter();
+        } else if (
+          result.admin.name !== session.name ||
+          result.admin.expiresAt !== session.expiresAt
+        )
+          setSession(result.admin);
+      } catch {
+        /* Temporary network failures leave this tab usable until its session expires. */
+      }
+    };
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [session]);
+  useEffect(() => {
+    if (notice) {
+      const timer = setTimeout(() => setNotice(""), 4000);
+      return () => clearTimeout(timer);
+    }
+  }, [notice]);
+  useEffect(() => {
+    const change = () => {
+      setPage(pageFromUrl());
+      setModal(null);
+      setMobile(false);
+      setQuery("");
+      setProgram("");
+      setFilter("");
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  }, []);
+  const nav = (p: Page) => {
+    location.hash = p;
+    setPage(p);
+    setProgram("");
+    setCoachFilter("");
+    setGroupFilter("");
+    window.scrollTo({ top: 0 });
+    setMobile(false);
+    setQuery("");
+    setFilter("");
+  };
+  const done = async (msg: string, modal: Modal | null) => {
+    await load();
+    setNotice(msg);
+    setModal(modal);
+  };
+  if (auth === "out")
+    return (
+      <Login
+        onLogin={async () => {
+          location.hash = "dashboard";
+          await enter();
+        }}
+        message={loginMessage}
+      />
+    );
+  if (auth === "in" && session && session.role !== "admin")
+    return (
+      <RolePortal
+        key={session.id}
+        session={session}
+        signOut={signOut}
+        onProfile={(name) => setSession({ ...session, name })}
+      />
+    );
+  if (!desk)
+    return (
+      <main className="loading">
+        <Brand />
+        <p>{error || "Memuat ruang admin…"}</p>
+        {error && <button onClick={() => location.reload()}>Coba lagi</button>}
+      </main>
+    );
+  const today = dayInJakarta();
+  const coachCount = desk.coaches.length;
+  const needsCatalog =
+    ["newLesson", "anyPass", "issue"].includes(modal?.type ?? "") &&
+    !desk.plans.some((p) => p.enabled);
+  const expiring = desk.passes.filter(
+    (p) =>
+      passStatus(p, today, desk.settings.reminderDays) === "Segera berakhir",
+  );
+  const students = desk.students.filter((s) =>
+    [
+      s.name,
+      s.guardian ?? "",
+      s.contact.phone,
+      "0" + s.contact.phone.replace(/^62/, ""),
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
+  const filteredStudents = students.filter(
+    (s) =>
+      (!program ||
+        desk.passes.some(
+          (p) => p.studentId === s.id && p.program === program,
+        )) &&
+      (!groupFilter ||
+        desk.lessons.some(
+          (l) =>
+            l.groupName === groupFilter &&
+            (!program || l.program === program) &&
+            l.bookings.some((b) => b.studentId === s.id),
+        )),
+  );
+  const schedule = desk.lessons.filter(
+    (l) =>
+      (!dateFilter || l.date === dateFilter) &&
+      (!coachFilter || l.coach === coachFilter) &&
+      [l.program, l.groupName, l.location, l.coach]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+  const classPrograms = [
+    ...new Set(
+      [...desk.plans, ...desk.passes, ...desk.lessons].map((p) => p.program),
+    ),
+  ].sort();
+  const groupNames = [
+    ...new Set(
+      desk.lessons
+        .filter((l) => !program || l.program === program)
+        .map((l) => l.groupName)
+        .filter(Boolean),
+    ),
+  ].sort();
+  const openStudent = (id: number) => setModal({ type: "detail", id });
+  const openLesson = (id: number) => setModal({ type: "attendance", id });
+  const lesson =
+    modal?.type === "attendance"
+      ? desk.lessons.find((l) => l.id === modal.id)
+      : null;
+  const plan =
+    modal?.type === "editPlan"
+      ? desk.plans.find((p) => p.id === modal.id)
+      : null;
+  const titles = {
+    alerts: "Notifikasi keanggotaan",
+    register: "Pendaftaran murid",
+    newLesson: "Pertemuan baru",
+    detail: "Profil murid",
+    issue: "Aktifkan paket murid",
+    attendance: lesson?.program || "Kehadiran",
+    editPlan: "Edit paket",
+    newPlan: "Tambah layanan & paket",
+    newCoach: "Tambah pelatih",
+    editCoach: "Edit profil pelatih",
+    report: "Laporan latihan",
+    editLesson: "Edit jadwal pertemuan",
+    serviceBooking: "Booking layanan",
+    invoice: "Detail invoice",
+    newInvoice: "Buat invoice",
+    selectAttendance: "Input Kehadiran",
+    newPayment: "Tambah transaksi",
+    anyPass: "Aktifkan paket murid",
+  };
+  return (
+    <div
+      className={"shell admin-shell" + (compact ? " compact" : "")}
+      style={{ "--club-color": desk.settings.color } as React.CSSProperties}
+    >
+      {mobile && (
+        <button
+          className="menu-scrim"
+          aria-label="Tutup navigasi"
+          onClick={() => setMobile(false)}
+        />
+      )}
+      <aside className={mobile ? "open" : ""} aria-label="Navigasi utama">
+        <Brand />
+        <nav>
+          {groups.map((g) => (
+            <div className="nav-group" key={g.label}>
+              <h2>{g.label}</h2>
+              {g.pages.map((p) => {
+                const Icon = pages[p].icon;
+                const count =
+                  p === "students"
+                    ? desk.students.length
+                    : p === "coaches"
+                      ? coachCount
+                      : undefined;
+                return (
+                  <button
+                    key={p}
+                    aria-current={page === p ? "page" : undefined}
+                    onClick={() => nav(p)}
+                  >
+                    <Icon size={16} />
+                    {pages[p].name}
+                    {count !== undefined && <span>{count}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+      </aside>
+      <main className="workspace">
+        <div className="topbar">
+          <button
+            className="icon mobile-toggle"
+            aria-label="Menu"
+            aria-expanded={mobile}
+            onClick={() => setMobile(!mobile)}
+          >
+            <Menu size={18} />
+          </button>
+          <span className="crumb">
+            {desk.settings.name} <i>›</i> <b>{pages[page].name}</b>
+          </span>
+          <div className="top-actions">
+            {expiring.length > 0 && (
+              <button
+                className="notice-button"
+                aria-label={expiring.length + " paket perlu diperpanjang"}
+                title={expiring.length + " paket perlu diperpanjang"}
+                onClick={() => setModal({ type: "alerts" })}
+              >
+                <Bell size={17} />
+                <span>{expiring.length}</span>
+              </button>
+            )}
+            <ThemeSwitch />
+            {session && (
+              <ProfileMenu
+                session={session}
+                settings={() => {
+                  resetAccountView((n) => n + 1);
+                  nav("settings");
+                }}
+                signOut={signOut}
+              />
+            )}
+          </div>
+        </div>
+        <div className="content">
+          <header className="heading">
+            <div>
+              <h1>{pages[page].name}</h1>
+              {page === "dashboard" && (
+                <p>
+                  {new Intl.DateTimeFormat("id-ID", {
+                    dateStyle: "full",
+                    timeZone: "Asia/Jakarta",
+                  }).format(new Date())}
+                </p>
+              )}
+            </div>
+            <div className="head-actions">
+              {page === "attendance" && (
+                <>
+                  {shortButton("Tambah sesi", () =>
+                    setModal({ type: "newLesson" }),
+                  )}
+                  <button
+                    className="primary"
+                    onClick={() => setModal({ type: "selectAttendance" })}
+                  >
+                    Input Kehadiran
+                  </button>
+                </>
+              )}
+              {page === "finance" && (
+                <button
+                  className="primary"
+                  onClick={() => setModal({ type: "newPayment" })}
+                >
+                  Tambah transaksi
+                </button>
+              )}
+              {page === "plans" && (
+                <button
+                  className="primary"
+                  onClick={() => setModal({ type: "newPlan" })}
+                >
+                  <Plus size={16} />
+                  Tambah paket
+                </button>
+              )}
+              {page === "members" && (
+                <button
+                  className="primary"
+                  onClick={() => setModal({ type: "anyPass" })}
+                >
+                  <Plus size={16} />
+                  Aktifkan paket murid
+                </button>
+              )}
+              {page === "coaches" && (
+                <button
+                  className="primary"
+                  onClick={() => setModal({ type: "newCoach" })}
+                >
+                  <Plus size={16} />
+                  Tambah pelatih
+                </button>
+              )}
+
+              {(page === "students" || page === "lessons") && (
+                <button
+                  className="primary"
+                  onClick={() =>
+                    setModal({
+                      type: page === "lessons" ? "newLesson" : "register",
+                    })
+                  }
+                >
+                  <Plus size={15} />
+                  {page === "lessons" ? "Buat pertemuan" : "Daftarkan murid"}
+                </button>
+              )}
+            </div>
+          </header>
+          {page === "dashboard" && (
+            <Dashboard
+              desk={desk}
+              openLesson={openLesson}
+              nav={nav}
+              openStudent={openStudent}
+              createLesson={() => setModal({ type: "newLesson" })}
+            />
+          )}
+          {page === "students" && (
+            <Panel title="Daftar murid">
+              <TableFilters
+                hint="Cari nama, wali, atau WhatsApp"
+                search={query}
+                changeSearch={setQuery}
+                fields={[
+                  {
+                    label: "Kelas",
+                    all: "Semua kelas",
+                    value: program,
+                    options: options(classPrograms),
+                    change: (v) => {
+                      setProgram(v);
+                      if (
+                        v &&
+                        !desk.lessons.some(
+                          (l) => l.program === v && l.groupName === groupFilter,
+                        )
+                      )
+                        setGroupFilter("");
+                    },
+                  },
+                  {
+                    label: "Kelompok",
+                    all: "Semua kelompok",
+                    value: groupFilter,
+                    options: options(groupNames),
+                    change: setGroupFilter,
+                  },
+                ]}
+                count={filteredStudents.length}
+                unit="murid"
+                onExport={() =>
+                  exportCsv(
+                    "murid",
+                    ["Nomor", "Murid", "Kategori", "Wali", "WhatsApp"],
+                    filteredStudents.map((s) => [
+                      s.id,
+                      s.name,
+                      s.kind === "child" ? "Anak" : "Dewasa / Lansia",
+                      s.guardian ?? "",
+                      s.contact.phone,
+                    ]),
+                  )
+                }
+              />
+              <StudentsTable
+                filters={[query, program, groupFilter]}
+                desk={desk}
+                items={filteredStudents}
+                open={openStudent}
+              />
+            </Panel>
+          )}
+          {page === "lessons" && (
+            <>
+              <FilterViews
+                label="Tampilan jadwal"
+                views={["Kalender", "Daftar pertemuan"]}
+                value={scheduleView}
+                change={setScheduleView}
+              />
+              {scheduleView === "Kalender" ? (
+                <LessonCalendar lessons={desk.lessons} open={openLesson} />
+              ) : (
+                <Panel
+                  title="Jadwal latihan"
+                  sub="Pilih pertemuan untuk mengatur peserta, mencatat absensi, atau mengubah jadwal."
+                >
+                  <TableFilters
+                    hint="Cari kelas, pelatih, atau lokasi"
+                    search={query}
+                    changeSearch={setQuery}
+                    fields={[
+                      {
+                        label: "Tanggal latihan",
+                        type: "date",
+                        value: dateFilter,
+                        change: setFilter,
+                      },
+                      {
+                        label: "Pelatih",
+                        all: "Semua pelatih",
+                        value: coachFilter,
+                        options: options(
+                          [...new Set(desk.lessons.map((l) => l.coach))].sort(),
+                        ),
+                        change: setCoachFilter,
+                      },
+                    ]}
+                    count={schedule.length}
+                    unit="pertemuan"
+                  />
+                  <PaginatedList
+                    rows={schedule}
+                    filters={[query, dateFilter, coachFilter]}
+                  >
+                    {(visible) => <Lessons items={visible} open={openLesson} />}
+                  </PaginatedList>
+                </Panel>
+              )}
+            </>
+          )}
+          {page === "attendance" && (
+            <AttendancePage desk={desk} open={openLesson} />
+          )}
+          {page === "plans" && (
+            <>
+              <FilterViews
+                label="Tampilan katalog"
+                views={["Layanan", "Booking terbaru"]}
+                value={catalogView}
+                change={setCatalogView}
+              />
+              {catalogView === "Layanan" ? (
+                <Catalog
+                  desk={desk}
+                  edit={(id) => setModal({ type: "editPlan", id })}
+                  issue={(id) => setModal({ type: "serviceBooking", id })}
+                />
+              ) : (
+                <RecentBookings
+                  desk={desk}
+                  open={(id) => setModal({ type: "invoice", id })}
+                />
+              )}
+            </>
+          )}
+          {page === "members" && (
+            <Membership
+              refresh={async (msg) => {
+                await load();
+                setNotice(msg);
+              }}
+              desk={desk}
+              open={openStudent}
+              renew={(id, passId) => setModal({ type: "issue", id, passId })}
+            />
+          )}
+          {page === "coaches" && (
+            <Coaches
+              desk={desk}
+              edit={(id) =>
+                setModal(id ? { type: "editCoach", id } : { type: "newCoach" })
+              }
+            />
+          )}
+          {page === "reports" && (
+            <Reports
+              desk={desk}
+              edit={(id) => setModal({ type: "report", id })}
+              openStudent={openStudent}
+            />
+          )}
+          {page === "finance" && (
+            <Finance
+              desk={desk}
+              open={(id) => setModal({ type: "invoice", id })}
+              create={() => setModal({ type: "newInvoice" })}
+            />
+          )}
+          {page === "settings" && session && (
+            <UserSettings
+              key={session.id + "-" + accountViewVersion}
+              desk={desk}
+              session={session}
+              signOut={signOut}
+              onProfile={(name) => setSession((s) => s && { ...s, name })}
+              notify={setNotice}
+            />
+          )}
+        </div>
+      </main>
+      {notice && (
+        <div className="toast" role="status">
+          <ListChecks size={18} />
+          {notice}
+        </div>
+      )}
+      {modal && (
+        <Dialog
+          title={titles[modal.type]}
+          close={() => setModal(null)}
+          key={modal.type + ("id" in modal ? modal.id : "")}
+        >
+          {modal.type === "alerts" && (
+            <>
+              <p>
+                {expiring.length} paket mendekati akhir masa aktif atau tersisa
+                satu sesi.
+              </p>
+              {expiring.map((p) => (
+                <div className="pass" key={p.id}>
+                  <div>
+                    <b>
+                      {desk.students.find((s) => s.id === p.studentId)?.name}
+                    </b>
+                    <small>
+                      {p.name} · {p.remaining} sesi
+                      {p.end ? " · " + displayDate(p.end) : ""}
+                    </small>
+                  </div>
+                  {shortButton("Perpanjang", () =>
+                    setModal({
+                      type: "issue",
+                      id: p.studentId,
+                      passId: p.id,
+                    }),
+                  )}
+                </div>
+              ))}
+              {shortButton("Buka keanggotaan", () => {
+                setModal(null);
+                nav("members");
+              })}
+            </>
+          )}
+          {modal.type === "register" && (
+            <Register
+              saved={(m, id) =>
+                done(
+                  m,
+                  modal.planId
+                    ? { type: "issue", id: id!, planId: modal.planId }
+                    : { type: "detail", id: id! },
+                )
+              }
+            />
+          )}
+          {modal.type === "detail" && (
+            <Profile
+              id={modal.id}
+              updated={async () => {
+                await load();
+                setNotice("Profil diperbarui.");
+              }}
+              issue={() => setModal({ type: "issue", id: modal.id })}
+            />
+          )}
+          {needsCatalog && (
+            <div>
+              <p>
+                Tambahkan paket atau aktifkan kembali paket yang diarsipkan
+                untuk melanjutkan.
+              </p>
+              {shortButton("Buka katalog paket", () => {
+                setModal(null);
+                nav("plans");
+              })}
+            </div>
+          )}
+          {modal.type === "issue" && !needsCatalog && (
+            <Issue
+              desk={desk}
+              studentId={modal.id}
+              initialPlanId={modal.planId}
+              previous={desk.passes.find((p) => p.id === modal.passId)}
+              saved={(m) => done(m, { type: "detail", id: modal.id })}
+            />
+          )}
+          {modal.type === "newLesson" && !needsCatalog && (
+            <NewLesson
+              desk={desk}
+              saved={(m, id) => done(m, { type: "attendance", id: id! })}
+            />
+          )}
+          {modal.type === "newPlan" && (
+            <EditPlan saved={(m) => done(m, null)} />
+          )}
+          {(modal.type === "newCoach" || modal.type === "editCoach") && (
+            <CoachForm
+              coach={
+                modal.type === "editCoach"
+                  ? desk.coaches.find((c) => c.id === modal.id)
+                  : undefined
+              }
+              saved={() => done("Profil pelatih tersimpan.", null)}
+            />
+          )}
+          {modal.type === "report" && (
+            <ReportForm
+              history={desk.lessons}
+              lesson={desk.lessons.find((l) => l.id === modal.id)!}
+              saved={() => done("Laporan dan evaluasi tersimpan.", null)}
+            />
+          )}
+          {modal.type === "anyPass" &&
+            !needsCatalog &&
+            (desk.students.length ? (
+              <Issue
+                initialPlanId={modal.planId}
+                desk={desk}
+                saved={(m, id) => done(m, { type: "detail", id: id! })}
+              />
+            ) : (
+              <>
+                {shortButton("Daftarkan murid terlebih dahulu", () =>
+                  setModal({ type: "register" }),
+                )}
+              </>
+            ))}
+          {modal.type === "selectAttendance" && (
+            <SelectAttendance lessons={desk.lessons} open={openLesson} />
+          )}
+          {modal.type === "newPayment" && (
+            <SelectPayment
+              desk={desk}
+              open={(id) => setModal({ type: "invoice", id, pay: true })}
+              create={() => setModal({ type: "newInvoice" })}
+            />
+          )}
+          {modal.type === "newInvoice" && (
+            <NewInvoice
+              desk={desk}
+              open={(id) => done("Invoice tersimpan.", { type: "invoice", id })}
+              issue={() => setModal({ type: "anyPass" })}
+            />
+          )}
+          {modal.type === "invoice" && (
+            <InvoiceDetail
+              desk={desk}
+              pay={modal.pay}
+              invoice={desk.invoices.find((i) => i.id === modal.id)!}
+              refresh={load}
+            />
+          )}
+          {modal.type === "editLesson" && (
+            <NewLesson
+              desk={desk}
+              lesson={desk.lessons.find((l) => l.id === modal.id)!}
+              saved={(m, id) => done(m, { type: "attendance", id: id! })}
+            />
+          )}
+          {lesson && (
+            <div className="toolbar">
+              {!lesson.reportVersion &&
+                lesson.coachAttendance === "scheduled" &&
+                lesson.bookings.every((b) => b.version === 0) &&
+                shortButton("Edit jadwal", () =>
+                  setModal({ type: "editLesson", id: lesson.id }),
+                )}
+              {shortButton("Laporan latihan", () =>
+                setModal({ type: "report", id: lesson.id }),
+              )}
+            </div>
+          )}
+          {lesson && (
+            <Attendance
+              desk={desk}
+              lesson={lesson}
+              refresh={(m, id) =>
+                done(m, { type: "attendance", id: id ?? lesson.id })
+              }
+              openStudent={openStudent}
+            />
+          )}
+          {modal.type === "serviceBooking" && (
+            <ServiceBooking
+              plan={desk.plans.find((p) => p.id === modal.id)!}
+              desk={desk}
+              saved={(id) =>
+                done("Booking dan invoice tersimpan.", { type: "invoice", id })
+              }
+            />
+          )}
+          {plan && <EditPlan plan={plan} saved={(m) => done(m, null)} />}
+        </Dialog>
+      )}
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(
+  <ThemeProvider
+    attribute="class"
+    defaultTheme="system"
+    storageKey="fsc:theme"
+    enableSystem
+  >
+    <App />
+  </ThemeProvider>,
+);
