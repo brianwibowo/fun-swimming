@@ -1,6 +1,7 @@
 import "reflect-metadata";
 import { Catch, ArgumentsHost, ExceptionFilter, Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import type { NextFunction, Request, Response } from "express";
@@ -61,7 +62,8 @@ class InputErrors implements ExceptionFilter {
 })
 class App {}
 async function start() {
-  const app = await NestFactory.create(App);
+  const app = await NestFactory.create<NestExpressApplication>(App);
+  app.set("trust proxy", "loopback, linklocal, uniquelocal");
   app.setGlobalPrefix("api");
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.set("Cache-Control", "no-store");
