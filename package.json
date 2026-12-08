@@ -12,6 +12,7 @@
     "migrate": "prisma migrate deploy",
     "test": "npm run build:api && node --env-file-if-exists=.env --test test/*.mjs",
     "test:browser": "npm run build:api && node --env-file-if-exists=.env test/browser.cjs",
+    "test:usability": "npm run build:api && node --env-file-if-exists=.env test/usability.cjs",
     "demo:seed": "node --env-file=.env scripts/seed-demo.mjs",
     "admin:recover": "node --env-file-if-exists=.env dist/api/recover.js"
   },

@@ -8,22 +8,22 @@ Email awal adalah `admin@funswim.test`. Untuk instalasi baru, tetapkan `ADMIN_EM
 
 Jika admin lupa kata sandi, pengelola server membuat kode sekali pakai. Dari source yang sudah dibangun, jalankan `npm run admin:recover`. Pada VPS jalankan `docker compose exec api npm run admin:recover`. Berikan kode hanya kepada admin melalui kanal pribadi. Pilih **Lupa kata sandi?**, masukkan email, kode dan kata sandi baru. Untuk pengguna lain, tambahkan email, misalnya `npm run admin:recover -- staf@funswim.test`. Kode berlaku 15 menit dan penerbitan kode baru menggantikan kode lama. Penggantian maupun pemulihan kata sandi menutup seluruh sesi akun ini.
 
-Di **Pengaturan → Akun saya**, pengguna dapat mengubah nama tampilan dan kata sandinya. Semua admin dapat membuat admin tambahan, pelatih, siswa dan wali melalui **Manajemen pengguna**. Akun admin pertama dilindungi dari penghapusan dan penonaktifan. Akun staf operasional dari versi sebelumnya mendapat peran Admin. Menonaktifkan pengguna menutup seluruh sesi akun tersebut.
+Di **Pengaturan → Akun saya**, pengguna dapat mengubah nama tampilan dan kata sandinya. Semua admin dapat membuat akun Admin, Pelatih, dan Siswa melalui **Manajemen pengguna**. Akun admin pertama dilindungi dari penghapusan dan penonaktifan. Menonaktifkan pengguna menutup seluruh sesi akun tersebut.
 
-Pelatih ditautkan ke profil pelatih dan mengisi absensi serta laporan pertemuannya sendiri. Siswa ditautkan ke satu profil. Wali dapat memilih satu dari beberapa siswa yang ditautkan admin. Siswa dan wali dapat melihat program, saldo, jadwal, evaluasi dan mencatat kehadiran melalui **Absen sesi ini**.
+Pelatih mengisi absensi dan evaluasi pada sesi yang ditugaskan kepadanya. Akun **Siswa** dipakai oleh siswa atau orang tua. Admin memilih satu atau beberapa profil murid untuk akun tersebut. Jika ada beberapa profil, orang tua bisa berpindah anak di beranda untuk melihat jadwal, saldo, evaluasi, dan mencatat kehadiran melalui **Absen sesi ini**. Migrasi mengalihkan akun Wali lama ke peran Siswa dengan email, sandi, serta tautan anak yang sama.
 
 ## Alur operasional
 
-1. Buka **Data murid**. Cari nama, wali, atau nomor WhatsApp sebelum memilih **Daftarkan murid**. Beberapa anak bisa memakai nomor kontak wali yang sama.
+1. Buka **Data murid**. Cari nama, wali, atau nomor WhatsApp sebelum memilih **Daftarkan murid**. Beberapa anak bisa memakai nomor kontak wali yang sama. Untuk memberikan akses portal, pilih **Buat akses siswa** di profil murid yang baru didaftarkan, lalu isi email dan sandi keluarga. Akun langsung tertaut ke profil tersebut.
 2. Di profil murid, pilih **Tambah paket**, pilih paket dan tanggal mulai, lalu periksa jatah dan masa berlaku. Paket menyimpan salinan ketentuan katalog saat diterbitkan.
-3. Di **Kelas & Jadwal**, buat pertemuan, isi pelatih, tanggal, dan jam WIB. Buka pertemuan dan pilih peserta dengan paket yang cocok. Penjadwalan memakai tempat di kelas dan membiarkan saldo sesi tetap utuh.
+3. Pilih **Jadwalkan sesi** dari paket di profil murid untuk memilih pertemuan yang masih tersedia. Untuk pembayaran, **Catat pembayaran** membuka invoice paket tersebut. Admin juga dapat mengatur peserta dari **Jadwal & Sesi**. Saldo sesi terpakai ketika murid hadir.
 4. Setelah latihan dimulai, pilih status per murid lalu simpan. Seluruh daftar yang diubah dalam sekali simpan diproses dalam satu transaksi. Riwayat pertemuan di profil murid mencatat waktu koreksi, perubahan status, dan saldo setelah setiap perubahan.
 5. Untuk memindahkan jadwal, buka pertemuan asal, pilih **Pindahkan peserta ke pertemuan lain**, lalu simpan. Sistem mengembalikan sesi yang telah terpakai dan mendaftarkan peserta ke jadwal pengganti dalam satu transaksi. Pertemuan pengganti harus masuk dalam masa berlaku paket. Tambahkan paket baru di profil untuk perpanjangan.
 
-6. Di **Report & Progress**, pilih sesi dan murid, tentukan kehadiran, lalu isi materi dan evaluasi. Kehadiran, saldo dan laporan disimpan dalam satu transaksi. Evaluasi dapat dilihat dan dicetak dari profil murid.
+6. Dari pertemuan yang sama, buka **Laporan latihan** untuk mencatat materi, hasil, target dan keterampilan murid yang hadir. Laporan dapat dilengkapi setelah absensi disimpan. Riwayat perkembangan dapat dilihat dan dicetak dari profil murid.
 7. Di **Keuangan**, buka nomor invoice untuk mencatat cicilan atau pelunasan. Koreksi penerimaan membutuhkan alasan dan menyimpan riwayat. Invoice yang dibatalkan dapat diganti untuk paket yang sama. Paket lama tanpa invoice bisa ditagihkan manual.
 8. Di **Katalog Layanan**, booking untuk peserta baru atau murid terdaftar membuat invoice. Untuk peserta baru, daftarkan murid lalu tautkan invoice ke profilnya untuk mengaktifkan paket.
-9. Kalender jadwal dan kalender laporan memakai pertemuan yang sama. Dalam **Daily Progress Report**, catat latihan, hasil, target, dan nilai keterampilan untuk murid yang hadir. Siswa dan wali dapat mencetak perkembangan dari portal masing-masing.
+9. Di **Jadwal & Sesi**, gunakan **Rekap kehadiran** atau **Perkembangan murid** untuk menelusuri riwayat lintas pertemuan. Di portal Siswa, pilih **Riwayat & progres** untuk membuka perkembangan anak yang dipilih.
 10. Di **Data Pelatih**, isi profil dan lisensi sebelum penugasan. Pelatih nonaktif tetap tercantum di riwayat.
 
 ## Aturan awal untuk konfirmasi klien
@@ -52,9 +52,11 @@ Untuk uji integrasi gunakan `npm test` dengan database lokal khusus pengembangan
 
 Untuk menguji login, navigasi desktop dan seluler serta interaksi tiap peran di Chromium, jalankan `npx playwright install chromium` lalu `npm run test:browser`. Jika Chrome sudah terpasang, gunakan `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. Uji browser membuat skema dan data demo sementara.
 
+Untuk mengulang uji kegunaan lintas akun dari pendaftaran sampai laporan dibaca keluarga, gunakan `PLAYWRIGHT_CHANNEL=chrome npm run test:usability`. [Hasil uji desktop dan ponsel](docs/usability/hasil.md)
+
 ### Pratinjau pada checkout ini
 
-Untuk menyiapkan demo baru, jalankan `npm run demo:seed` setelah build dan migrasi. Seed lokal membuat akun `pelatih@funswim.test`, `siswa@funswim.test`, dan `wali@funswim.test` dengan sandi `secret123`. Pada instalasi demo baru, tetapkan `ADMIN_EMAIL=admin@funswim.test` dan `ADMIN_PASSWORD=secret123` sebelum startup pertama untuk login admin yang sama. Seed dapat dijalankan ulang.
+Untuk menyiapkan demo baru, jalankan `npm run demo:seed` setelah build dan migrasi. Seed lokal membuat akun `pelatih@funswim.test` dan `siswa@funswim.test` dengan sandi `secret123`. Pada instalasi demo baru, tetapkan `ADMIN_EMAIL=admin@funswim.test` dan `ADMIN_PASSWORD=secret123` sebelum startup pertama untuk login admin yang sama. Seed dapat dijalankan ulang.
 
 Check-in tersedia selama sesi berlangsung. Untuk demo lokal, `FSC_DEMO_PREVIEW=true` di file `.env` juga membuka check-in jadwal mendatang pada paket aktif. Opsi ini diabaikan pada mode produksi. Pilihan kanal pengingat tersimpan. Pengiriman WhatsApp dan email masih simulasi.
 

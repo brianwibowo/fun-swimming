@@ -1,30 +1,6 @@
-const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
-const { execFileSync, spawn } = require("node:child_process");
-const { once } = require("node:events");
-const { PrismaClient } = require("@prisma/client");
-const url = new URL(process.env.DATABASE_URL);
-const schema =
-  "fsc_browser_" + require("node:crypto").randomBytes(7).toString("hex");
-url.searchParams.set("schema", schema);
-const env = {
-  ...process.env,
-  DATABASE_URL: url.href,
-  ADMIN_EMAIL: "admin@funswim.test",
-  ADMIN_PASSWORD: "secret123",
-  HOST: "127.0.0.1",
-  NODE_ENV: "test",
-  FSC_DEMO_PREVIEW: "true",
-};
-const db = new PrismaClient({ datasourceUrl: url.href });
-const procs = [];
-async function freePort() {
-  const probe = require("node:net").createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const port = String(probe.address().port);
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
-}
+const { withBrowserApp } = require("./browser-environment.cjs");
+
 async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
   const cards = page.locator(".stats .stat");
   const dropdown = page.getByLabel(fieldLabel, { exact: true });
@@ -72,63 +48,71 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
   assert.equal(await dropdown.inputValue(), "");
   await check(null);
 }
-(async () => {
-  let browser;
-  try {
-    env.PORT = await freePort();
-    env.FSC_API_ORIGIN = "http://127.0.0.1:" + env.PORT;
-    let webPort = await freePort();
-    while (webPort === env.PORT) webPort = await freePort();
-    const base = "http://127.0.0.1:" + webPort;
-    execFileSync("node_modules/.bin/prisma", ["migrate", "deploy"], {
-      env,
-      stdio: "pipe",
-    });
-    for (let i = 0; i < 2; i++)
-      console.log(
-        execFileSync("node", ["scripts/seed-demo.mjs"], {
-          env,
-          encoding: "utf8",
-        }).trim(),
-      );
-    procs.push(
-      spawn("node", ["dist/api/main.js"], { env, stdio: "ignore" }),
-      spawn(
-        "node_modules/.bin/vite",
-        ["web", "--host", "127.0.0.1", "--port", webPort, "--strictPort"],
-        { env, stdio: "ignore" },
-      ),
-    );
-    for (let i = 0; i < 50; i++) {
-      try {
-        if ((await fetch(base + "/api/auth/session")).ok) break;
-      } catch {}
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    browser = await chromium.launch({
-      channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
-    });
+async function checkEnrollment(page) {
+  const dialog = page.getByRole("dialog");
+  await page
+    .getByRole("button", { name: "Daftarkan murid", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Dewasa / Lansia" }).click();
+  await dialog.getByLabel("Nama lengkap").fill("Murid Uji Alur");
+  await dialog.getByLabel("Tempat lahir").fill("Bandung");
+  await dialog.getByLabel("Tanggal lahir").fill("1998-04-12");
+  await dialog.getByLabel("Nomor WhatsApp").fill("081234567891");
+  await dialog
+    .getByRole("button", { name: "Daftarkan murid", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Tambah paket" }).click();
+  await dialog
+    .getByLabel("Paket dari katalog")
+    .selectOption({ label: "Kelas Grup Dewasa" });
+  await dialog
+    .getByRole("button", { name: "Aktifkan paket", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Catat pembayaran" }).click();
+  await dialog.getByLabel("Nominal diterima (Rp)").fill("5000");
+  await dialog.getByRole("button", { name: "Simpan pembayaran" }).click();
+  await dialog.getByRole("button", { name: "Koreksi", exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Tutup", exact: true }).click();
+  await dialog.getByRole("button", { name: "Jadwalkan sesi" }).click();
+  await dialog.getByRole("button", { name: "Buat pertemuan baru" }).click();
+  await dialog.getByLabel("Kelompok (opsional)").fill("Kelas Uji Alur");
+  const coach = await dialog.locator("#coaches option").first().textContent();
+  await dialog.getByLabel("Nama pelatih").fill(coach);
+  const inFiveDays = new Date(Date.now() + 5 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  await dialog.getByLabel("Tanggal", { exact: true }).fill(inFiveDays);
+  await dialog.getByLabel("Mulai (WIB)").fill("21:37");
+  await dialog
+    .getByRole("button", { name: "Buat pertemuan", exact: true })
+    .click();
+  await dialog.getByLabel("Sesi yang tersedia").waitFor();
+  assert.match(
+    await dialog.locator("option:checked").textContent(),
+    /Kelas Uji Alur/,
+  );
+  await dialog.getByRole("button", { name: "Tambahkan ke sesi" }).click();
+  await dialog
+    .getByRole("button", { name: "Murid Uji Alur", exact: true })
+    .waitFor();
+  await dialog.getByText(/sisa 4 sesi/).waitFor();
+  await dialog.getByRole("button", { name: "Tutup", exact: true }).click();
+}
+
+withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }) => {
     for (const [role, navs] of Object.entries({
       admin: [
         "Dashboard",
         "Data Murid",
         "Data Pelatih",
-        "Kelas & Jadwal",
-        "Kehadiran",
-        "Report & Progress",
+        "Jadwal & Sesi",
         "Katalog Layanan",
         "Keuangan",
         "Keanggotaan",
         "Pengaturan",
       ],
-      pelatih: [
-        "Dashboard",
-        "Kelas & Jadwal",
-        "Kehadiran",
-        "Report & Progress",
-      ],
-      siswa: ["Dashboard", "Program Saya", "Katalog Layanan"],
-      wali: ["Dashboard", "Program Saya", "Katalog Layanan"],
+      pelatih: ["Dashboard", "Jadwal & Sesi"],
+      siswa: ["Beranda", "Katalog Layanan"],
     })) {
       const ctx = await browser.newContext({
         viewport: { width: 1440, height: 900 },
@@ -154,7 +138,6 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
           admin: "admin",
           pelatih: "coach",
           siswa: "student",
-          wali: "guardian",
         }[role],
       );
       await p.getByLabel("Tema tampilan").selectOption("dark");
@@ -170,8 +153,10 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
         header.getByLabel("Tema tampilan").boundingBox(),
         profile.boundingBox(),
       ]);
-      assert.ok(crumb.x + crumb.width <= theme.x && theme.x + theme.width <= account.x,
-        "Nama halaman di kiri, tema dan profil di kanan");
+      assert.ok(
+        crumb.x + crumb.width <= theme.x && theme.x + theme.width <= account.x,
+        "Nama halaman di kiri, tema dan profil di kanan",
+      );
       await profile.hover();
       await header.getByRole("button", { name: "Keluar", exact: true }).click();
       await logoutDialog.getByRole("button", { name: "Batal" }).click();
@@ -207,7 +192,10 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
             ".content .panel, .content .service-card, .content .stats",
           ),
         );
-        if (role === "siswa" && nav === "Dashboard") {
+        if (role === "siswa" && nav === "Beranda") {
+          const student = p.getByLabel("Profil siswa", { exact: true });
+          assert.equal(await student.locator("option").count(), 2);
+          await student.selectOption({ label: "Alya Putri" });
           await p.getByRole("button", { name: "Absen sesi ini" }).click();
           await p.getByText("Absensi tercatat", { exact: true }).waitFor();
           await p.reload();
@@ -215,7 +203,33 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
             .getByText("2 sesi tersisa", { exact: false })
             .first()
             .waitFor();
+          await p
+            .getByRole("button", { name: "Paket saya", exact: true })
+            .click();
+          await p.getByRole("button", { name: "Lihat riwayat paket" }).click();
+          await p
+            .getByRole("heading", { name: "Riwayat kehadiran · Alya Putri" })
+            .waitFor();
+          await p
+            .getByRole("button", { name: /ekspor progres pdf/i })
+            .waitFor();
+          const other = await student
+            .locator("option")
+            .evaluateAll(
+              (options) =>
+                options.find((option) => option.textContent !== "Alya Putri")
+                  .textContent,
+            );
+          await student.selectOption({ label: other });
+          await p
+            .getByRole("heading", { name: "Riwayat kehadiran · " + other })
+            .waitFor();
+          assert.equal(
+            await p.getByRole("heading", { name: /Alya Putri/ }).count(),
+            0,
+          );
         }
+        if (role === "admin" && nav === "Data Murid") await checkEnrollment(p);
         if (role === "admin" && nav === "Keuangan") {
           await checkStatusCards(
             p,
@@ -236,29 +250,42 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
             .waitFor();
           await p.getByRole("button", { name: "Tutup", exact: true }).click();
         }
-        if (nav === "Kehadiran") {
-          if (role === "admin") {
-            await checkStatusCards(
-              p,
-              "Status kehadiran",
-              {
-                Hadir: "present",
-                Izin: "excused",
-                Alpa: "absent",
-                "Belum dicatat": "scheduled",
-              },
-              "moved",
-            );
-          }
+        if (role === "admin" && nav === "Jadwal & Sesi") {
+          await p
+            .getByRole("button", { name: "Rekap kehadiran", exact: true })
+            .click();
+          await checkStatusCards(
+            p,
+            "Status kehadiran",
+            {
+              Hadir: "present",
+              Izin: "excused",
+              Alpa: "absent",
+              "Belum dicatat": "scheduled",
+            },
+            "moved",
+          );
           await p.getByRole("button", { name: "Input Kehadiran" }).click();
-          await p.getByLabel("Pilih sesi latihan").waitFor();
           await p.getByRole("button", { name: "Buka daftar hadir" }).click();
-          if (role === "admin")
-            await p.getByRole("button", { name: "Tutup", exact: true }).click();
-          else
-            await p
-              .getByRole("button", { name: "Kembali", exact: true })
-              .click();
+          const detail = p.getByRole("dialog");
+          await detail
+            .getByRole("button", { name: "Laporan latihan", exact: true })
+            .click();
+          await detail.getByLabel("Materi latihan kelas").waitFor();
+          await detail
+            .getByRole("button", { name: "Peserta & absensi", exact: true })
+            .click();
+          await detail
+            .getByRole("button", { name: "Tutup", exact: true })
+            .click();
+          await p
+            .getByRole("button", { name: "Perkembangan murid", exact: true })
+            .click();
+          assert.equal(await p.locator(".month-grid").count(), 0);
+          await p.reload();
+          await p
+            .getByRole("button", { name: "Perkembangan murid", pressed: true })
+            .waitFor();
         }
         if (role === "admin" && nav === "Keanggotaan") {
           await checkStatusCards(
@@ -280,13 +307,17 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
         if (role === "admin" && nav === "Dashboard") {
           assert.equal(
             await p
-              .getByRole("button", { name: /^(Reset tampilan|Daftarkan murid)$/ })
+              .getByRole("button", {
+                name: /^(Reset tampilan|Daftarkan murid)$/,
+              })
               .count(),
             0,
           );
           await p.getByRole("button", { name: "Bulanan", exact: true }).click();
           assert.equal(await p.locator(".attendance-week > li").count(), 6);
-          await p.getByRole("button", { name: "Mingguan", exact: true }).click();
+          await p
+            .getByRole("button", { name: "Mingguan", exact: true })
+            .click();
           assert.equal(await p.locator(".attendance-week > li").count(), 7);
         }
         if (role === "admin" && nav === "Pengaturan") {
@@ -297,24 +328,73 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
           await p
             .getByRole("button", { name: "Manajemen pengguna", exact: true })
             .click();
-          for (const prefix of ["admin", "pelatih", "siswa", "wali"])
+          for (const prefix of ["admin", "pelatih", "siswa"])
             await p
               .getByRole("cell", {
                 name: prefix + "@funswim.test",
                 exact: true,
               })
               .waitFor();
-        }
-        if (role === "pelatih" && nav === "Report & Progress") {
           await p
-            .getByRole("button", { name: "Edit report", exact: true })
+            .getByRole("button", { name: "Tambah pengguna", exact: true })
+            .click();
+          assert.deepEqual(
+            await p.getByLabel("Peran").locator("option").allTextContents(),
+            ["Admin", "Pelatih", "Siswa"],
+          );
+          await p.getByRole("button", { name: "Kembali", exact: true }).click();
+        }
+        if (role === "pelatih" && nav === "Jadwal & Sesi") {
+          const { lessons } = await (
+            await ctx.request.get(base + "/api/portal")
+          ).json();
+          const session = lessons.find((l) =>
+            l.bookings.some((b) => b.status === "present"),
+          );
+          await p
+            .getByRole("button", { name: "Rekap kehadiran", exact: true })
+            .click();
+          await p
+            .getByRole("button", { name: "Buka sesi", exact: true })
             .first()
             .click();
-          await p.getByLabel("Kehadiran murid").waitFor();
+          await p.getByRole("group", { name: "Detail sesi" }).waitFor();
+          await p.getByRole("button", { name: "Kembali ke jadwal" }).click();
+          await p.goto(base + "/#lessons/" + session.id);
           await p
-            .getByRole("button", { name: "Simpan Daily Progress Report" })
+            .getByRole("button", { name: "Laporan latihan", exact: true })
             .click();
-          await p.getByText("Laporan tersimpan.").waitFor();
+          await p.getByLabel("Materi latihan kelas").fill("Materi uji sesi");
+          await p
+            .getByRole("button", { name: "Kehadiran", exact: true })
+            .click();
+          await p
+            .getByRole("button", { name: "Laporan latihan", exact: true })
+            .click();
+          assert.equal(
+            await p.getByLabel("Materi latihan kelas").inputValue(),
+            "Materi uji sesi",
+          );
+          await p
+            .getByRole("button", { name: "Simpan laporan", exact: true })
+            .click();
+          await p.getByText("Laporan tersimpan.", { exact: true }).waitFor();
+          const updated = await (
+            await ctx.request.get(base + "/api/portal")
+          ).json();
+          const saved = updated.lessons.find((l) => l.id === session.id);
+          assert.equal(saved.material, "Materi uji sesi");
+          assert.deepEqual(
+            saved.bookings.map((b) => [b.id, b.status, b.pass.remaining]),
+            session.bookings.map((b) => [b.id, b.status, b.pass.remaining]),
+          );
+          await p.getByRole("button", { name: "Kembali ke jadwal" }).click();
+          await p
+            .getByRole("button", { name: "Perkembangan murid", exact: true })
+            .click();
+          await p
+            .getByRole("heading", { name: "Murid binaan", exact: true })
+            .waitFor();
         }
       }
       const mobileCtx = await browser.newContext({
@@ -328,7 +408,7 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
       await mobile.getByRole("button", { name: "Menu", exact: true }).tap();
       await mobile
         .locator("aside nav button")
-        .filter({ hasText: "Dashboard" })
+        .filter({ hasText: navs[0] })
         .first()
         .tap();
       assert.equal(
@@ -360,23 +440,7 @@ async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
       await mobileCtx.close();
       await ctx.close();
     }
-  } finally {
-    if (browser) await browser.close();
-    await Promise.all(
-      procs
-        .filter((p) => p.exitCode === null)
-        .map(async (p) => {
-          const done = once(p, "exit");
-          p.kill();
-          await done;
-        }),
-    );
-    await db.$executeRawUnsafe(
-      'DROP SCHEMA IF EXISTS "' + schema + '" CASCADE',
-    );
-    await db.$disconnect();
-  }
-})().catch((e) => {
+}).catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });

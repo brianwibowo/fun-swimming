@@ -56,8 +56,7 @@ export class PortalController {
           })
         ).map(lessonWithEvaluation),
       };
-    if (role !== "student" && role !== "guardian")
-      throw new ForbiddenException();
+    if (role !== "student") throw new ForbiddenException();
     const students = await this.db.student.findMany({
       where: { accounts: { some: { accountId: id } } },
       orderBy: { name: "asc" },
@@ -141,8 +140,7 @@ export class PortalController {
     const { version } = z
       .object({ version: z.number().int().nonnegative() })
       .parse(body);
-    if (!["student", "guardian"].includes(req.account.role))
-      throw new ForbiddenException();
+    if (req.account.role !== "student") throw new ForbiddenException();
     const where = {
       id,
       student: { accounts: { some: { accountId: req.account.id } } },

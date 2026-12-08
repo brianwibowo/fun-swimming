@@ -7,11 +7,9 @@ import { Panel } from "./club-view";
 export function LessonCalendar({
   lessons,
   open,
-  reports = false,
 }: {
   lessons: Lesson[];
   open: (id: number) => void;
-  reports?: boolean;
 }) {
   const today = dayInJakarta();
   const [selected, select] = useState(today);
@@ -35,7 +33,7 @@ export function LessonCalendar({
     .sort((a, b) => a.time.localeCompare(b.time));
   return (
     <Panel
-      title={reports ? "Kalender Report & Progress" : "Kalender Kelas & Jadwal"}
+      title="Kalender latihan"
       action={
         <div className="calendar-nav">
           <button
@@ -105,13 +103,7 @@ export function LessonCalendar({
                     {l.coach} · {l.location}
                   </small>
                 </span>
-                <span className="badge">
-                  {reports
-                    ? l.reportVersion
-                      ? "Edit laporan"
-                      : "Isi laporan"
-                    : "Buka sesi"}
-                </span>
+                <span className="badge">Buka sesi</span>
               </button>
             ))
           ) : (

@@ -1,7 +1,6 @@
 import { ProgressReview } from "./progress-review";
-import { LessonCalendar } from "./lesson-calendar";
 import { TableFilters, options, FilterViews } from "./table-filters";
-import { Fragment, useState } from "react";
+import { Fragment, useState, type ChangeEvent } from "react";
 import {
   statuses,
   swimSkills,
@@ -155,198 +154,104 @@ export function Reports({
   openStudent,
 }: {
   desk: Desk;
-  edit: (id: number) => void;
+  edit: (id: number, bookingId?: number) => void;
   openStudent: (id: number) => void;
 }) {
-  const [section, setSection] = useState("Kalender");
-  const [tab, setTab] = useState("Laporan latihan"),
-    [q, setQ] = useState(""),
-    [filter, setFilter] = useState("");
+  const [section, setSection] = useState("Evaluasi murid");
+  const [query, setQuery] = useState("");
+  const [reportStatus, setReportStatus] = useState("");
+  const [group, setGroup] = useState("");
+  const groups = [
+    ...new Set(desk.lessons.map((l) => l.groupName || l.program)),
+  ].sort();
   const rows = desk.lessons.filter(
     (l) =>
-      (!filter || (filter === "Selesai") === !!l.reportVersion) &&
-      [l.coach, l.program, l.groupName, l.date]
+      (!group || group === (l.groupName || l.program)) &&
+      (!reportStatus || (reportStatus === "Tersimpan") === !!l.reportVersion) &&
+      [l.coach, l.program, l.groupName, l.date, displayDate(l.date)]
         .join(" ")
         .toLowerCase()
-        .includes(q.toLowerCase()),
+        .includes(query.trim().toLowerCase()),
   );
-  const progress = desk.lessons
-    .flatMap((l) =>
-      l.bookings
-        .filter((b) => b.reportedAt || b.progress)
-        .map((b) => ({ b, l })),
-    )
-    .filter(({ b, l }) =>
-      [b.student.name, l.program, l.date]
-        .join(" ")
-        .toLowerCase()
-        .includes(q.toLowerCase()),
-    );
-  const folders = Array.from(
-    new Set(desk.lessons.map((l) => l.groupName || l.program)),
-  ).sort();
   return (
     <>
       <FilterViews
         label="Bagian laporan"
-        views={["Kalender", "Per kelas", "Evaluasi murid", "Riwayat laporan"]}
+        views={["Evaluasi murid", "Riwayat laporan"]}
         value={section}
         change={setSection}
       />
-      {section === "Kalender" && (
-        <LessonCalendar lessons={desk.lessons} reports open={edit} />
-      )}
-      {section === "Per kelas" && (
-        <Panel title="Laporan per kelas atau kelompok">
-          <div className="portal-list">
-            {folders.map((n) => {
-              const records = desk.lessons.filter(
-                (l) => (l.groupName || l.program) === n && l.reportVersion > 0,
-              );
-              return (
-                <details key={n}>
-                  <summary>
-                    {n} · {records.length} laporan
-                  </summary>
-                  {records.length ? (
-                    records.map((l) => (
-                      <button
-                        className="lesson-row"
-                        key={l.id}
-                        onClick={() => edit(l.id)}
-                      >
-                        {displayDate(l.date)} · {l.time} · {l.coach}
-                      </button>
-                    ))
-                  ) : (
-                    <p>Belum ada laporan tersimpan.</p>
-                  )}
-                </details>
-              );
-            })}
-            {!folders.length && <p>Folder muncul setelah kelas dijadwalkan.</p>}
-          </div>
-        </Panel>
-      )}
-      {section === "Evaluasi murid" && (
-        <ProgressReview lessons={desk.lessons} />
-      )}
-      {section === "Riwayat laporan" && (
-        <Panel
-          title="Riwayat Progress"
-          sub="Laporan per pertemuan dan perkembangan per murid."
-        >
+      {section === "Evaluasi murid" ? (
+        <ProgressReview
+          lessons={desk.lessons}
+          openStudent={openStudent}
+          openReport={edit}
+        />
+      ) : (
+        <Panel title="Laporan per pertemuan">
           <TableFilters
-            hint={
-              tab === "Laporan latihan"
-                ? "Cari kelas, tanggal, atau pelatih"
-                : "Cari murid, kelas, atau tanggal"
-            }
-            search={q}
-            changeSearch={setQ}
-            views={
-              <FilterViews
-                label="Jenis laporan"
-                views={["Laporan latihan", "Progress murid"]}
-                value={tab}
-                change={(v) => {
-                  setTab(v);
-                  setQ("");
-                }}
-              />
-            }
-            fields={
-              tab === "Laporan latihan"
-                ? [
-                    {
-                      label: "Status laporan",
-                      all: "Semua status",
-                      value: filter,
-                      options: options(["Selesai", "Belum diisi"]),
-                      change: setFilter,
-                    },
-                  ]
-                : []
-            }
-            count={tab === "Laporan latihan" ? rows.length : progress.length}
-            unit={tab === "Laporan latihan" ? "pertemuan" : "evaluasi"}
+            hint="Cari kelas, tanggal, atau pelatih"
+            search={query}
+            changeSearch={setQuery}
+            fields={[
+              {
+                label: "Kelas atau kelompok",
+                all: "Semua kelas",
+                value: group,
+                options: options(groups),
+                change: setGroup,
+              },
+              {
+                label: "Status laporan",
+                all: "Semua status",
+                value: reportStatus,
+                options: options(["Tersimpan", "Belum diisi"]),
+                change: setReportStatus,
+              },
+            ]}
+            count={rows.length}
+            unit="pertemuan"
           />
-          {tab === "Laporan latihan" ? (
-            <Table
-              rows={rows}
-              filters={[tab, q, filter]}
-              heads={[
-                "Tanggal",
-                "Kelas",
-                "Pelatih",
-                "Hadir",
-                "Status",
-                "Laporan",
-              ]}
-              empty={
-                !rows.length
-                  ? q || filter
-                    ? "Tidak ada laporan yang sesuai dengan filter."
-                    : "Buat pertemuan di Kelas & Jadwal untuk memulai laporan latihan."
-                  : undefined
-              }
-            >
-              {(l) => (
-                <tr key={l.id}>
-                  <td>
-                    {displayDate(l.date)} · {l.time}
-                  </td>
-                  <td>
-                    {l.program}
-                    <small>{l.groupName}</small>
-                  </td>
-                  <td>{l.coach}</td>
-                  <td>
-                    {l.bookings.filter((b) => b.status === "present").length}
-                  </td>
-                  <td>
-                    <StatusBadge
-                      label={l.reportVersion ? "Selesai" : "Belum diisi"}
-                    />
-                  </td>
-                  <td>
-                    {shortButton(
-                      l.reportVersion ? "Lihat / edit" : "Isi laporan",
-                      () => edit(l.id),
-                    )}
-                  </td>
-                </tr>
-              )}
-            </Table>
-          ) : (
-            <Table
-              rows={progress}
-              filters={[tab, q]}
-              heads={["Murid", "Tanggal", "Kelas", "Perkembangan", "Sesi"]}
-              empty={
-                !progress.length
-                  ? "Evaluasi yang diisi pada laporan latihan muncul di sini."
-                  : undefined
-              }
-            >
-              {({ b, l }) => (
-                <tr key={b.id}>
-                  <td>
-                    <button
-                      className="link"
-                      onClick={() => openStudent(b.studentId)}
-                    >
-                      {b.student.name}
-                    </button>
-                  </td>
-                  <td>{displayDate(l.date)}</td>
-                  <td>{l.program}</td>
-                  <td className="long-text">{b.progress}</td>
-                  <td>{shortButton("Lihat sesi", () => edit(l.id))}</td>
-                </tr>
-              )}
-            </Table>
-          )}
+          <Table
+            rows={rows}
+            filters={[query, group, reportStatus]}
+            heads={[
+              "Tanggal",
+              "Kelas",
+              "Pelatih",
+              "Hadir",
+              "Status",
+              "Laporan",
+            ]}
+            empty="Belum ada pertemuan yang sesuai."
+          >
+            {(l) => (
+              <tr key={l.id}>
+                <td>
+                  {displayDate(l.date)} · {l.time}
+                </td>
+                <td>
+                  {l.program}
+                  <small>{l.groupName}</small>
+                </td>
+                <td>{l.coach}</td>
+                <td>
+                  {l.bookings.filter((b) => b.status === "present").length}
+                </td>
+                <td>
+                  <StatusBadge
+                    label={l.reportVersion ? "Tersimpan" : "Belum diisi"}
+                  />
+                </td>
+                <td>
+                  {shortButton(
+                    l.reportVersion ? "Buka laporan" : "Isi laporan",
+                    () => edit(l.id),
+                  )}
+                </td>
+              </tr>
+            )}
+          </Table>
         </Panel>
       )}
     </>
@@ -354,10 +259,14 @@ export function Reports({
 }
 export function ReportForm({
   lesson: l,
+  bookingId,
+  selectBooking,
   history = [],
   saved,
 }: {
   lesson: Lesson;
+  bookingId?: number;
+  selectBooking: (bookingId: number) => void;
   history?: Lesson[];
   saved: () => Promise<void>;
 }) {
@@ -366,12 +275,43 @@ export function ReportForm({
   const roster = l.bookings.filter(
     (b) => !["moved", "cancelled"].includes(b.status),
   );
-  const [id, choose] = useState(roster[0]?.id ?? 0);
-  const b = roster.find((b) => b.id === id);
-  const [changes, setChanges] = useState<Record<number, string>>({});
-  const status = b
-    ? (changes[b.id] ?? (b.status === "scheduled" ? "present" : b.status))
-    : "";
+  const b = roster.find((entry) => entry.id === bookingId) ?? roster[0];
+  const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>(
+    {},
+  );
+  const [savedFor, markSaved] = useState<number | null>(null);
+  // Class notes belong to the lesson; each evaluation belongs to its booking.
+  function field(
+    scope: number | "class",
+    name: string,
+    original?: string | number,
+  ) {
+    const initial = String(original ?? "");
+    return {
+      name,
+      value: drafts[scope]?.[name] ?? initial,
+      onChange(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
+        const value = event.currentTarget.value;
+        markSaved(null);
+        setDrafts((current) => {
+          const next = { ...current };
+          const edited = { ...current[scope] };
+          if (value === initial) delete edited[name];
+          else edited[name] = value;
+          if (Object.keys(edited).length) next[scope] = edited;
+          else delete next[scope];
+          return next;
+        });
+      },
+    };
+  }
+  const dirtyStudents = roster.filter((entry) => drafts[entry.id]);
+  const currentDirty = drafts.class || (b && drafts[b.id]);
+  const feedback = currentDirty
+    ? "Perubahan belum disimpan."
+    : savedFor === (b?.id ?? 0)
+      ? "Laporan tersimpan."
+      : "";
   const prior = history
     .filter((p) => p.id !== l.id && p.reportVersion && p.date <= l.date)
     .flatMap((p) =>
@@ -386,38 +326,46 @@ export function ReportForm({
     );
   return (
     <Form
-      key={l.reportVersion}
+      feedback={feedback}
       disabled={upcoming}
-      label={
-        upcoming
-          ? "Laporan tersedia saat sesi dimulai"
-          : "Simpan Daily Progress Report"
-      }
+      label={upcoming ? "Laporan tersedia saat sesi dimulai" : "Simpan laporan"}
       submit={async (v) => {
         const evaluation: SwimEvaluation = {
           exercise: v.exercise || "",
           next: v.next || "",
         };
-        for (const key of Object.keys(
-          swimSkills,
-        ) as (keyof typeof swimSkills)[])
-          if (v[key]) evaluation[key] = Number(v[key]);
+        const skills = Object.keys(swimSkills) as (keyof typeof swimSkills)[];
+        for (const key of skills) if (v[key]) evaluation[key] = Number(v[key]);
+        const result = v.result || "";
+        const evaluationChanged =
+          b?.status === "present" &&
+          (result !== b.progress ||
+            evaluation.exercise !== (b.evaluation.exercise || "") ||
+            evaluation.next !== (b.evaluation.next || "") ||
+            skills.some((key) => evaluation[key] !== b.evaluation[key]));
         await api("lessons/" + l.id + "/report", "PUT", {
           version: l.reportVersion,
           material: v.material,
           notes: v.notes,
-          progress: b
+          progress: evaluationChanged
             ? [
                 {
                   bookingId: b.id,
-                  attendance: { version: b.version, status },
-                  text: status === "present" ? v.result || "" : "",
-                  evaluation: status === "present" ? evaluation : undefined,
+                  text: result,
+                  evaluation,
                 },
               ]
             : [],
         });
         await saved();
+        setDrafts((current) => {
+          const next = { ...current };
+          if (current.class === drafts.class) delete next.class;
+          if (b?.status === "present" && current[b.id] === drafts[b.id])
+            delete next[b.id];
+          return next;
+        });
+        markSaved(b?.id ?? 0);
       }}
     >
       <p className="inset">
@@ -426,15 +374,18 @@ export function ReportForm({
         {l.coach} · {l.location}
       </p>
       <Field label="Materi latihan kelas">
-        <input name="material" defaultValue={l.material} maxLength={3000} />
+        <input {...field("class", "material", l.material)} maxLength={3000} />
       </Field>
       <Field label="Catatan sesi internal">
-        <textarea name="notes" rows={2} defaultValue={l.notes} />
+        <textarea {...field("class", "notes", l.notes)} rows={2} />
       </Field>
       {b ? (
-        <Fragment key={id}>
+        <Fragment key={b.id}>
           <Field label="Murid">
-            <select value={id} onChange={(e) => choose(+e.target.value)}>
+            <select
+              value={b.id}
+              onChange={(e) => selectBooking(Number(e.target.value))}
+            >
               {roster.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.student.name}
@@ -442,6 +393,12 @@ export function ReportForm({
               ))}
             </select>
           </Field>
+          {dirtyStudents.length > 0 && (
+            <p className="subtle">
+              Draf evaluasi ·{" "}
+              {dirtyStudents.map((entry) => entry.student.name).join(", ")}
+            </p>
+          )}
           <p className="inset">
             Tanggal lahir · {displayDate(b.student.birthDate)}
             <br />
@@ -449,18 +406,12 @@ export function ReportForm({
             <br />
             Orang tua / wali · {b.student.guardian || "—"}
           </p>
-          <Field label="Kehadiran murid">
-            <select
-              value={status}
-              onChange={(e) =>
-                setChanges({ ...changes, [b.id]: e.target.value })
-              }
-            >
-              <option value="present">Hadir</option>
-              <option value="excused">Izin</option>
-              <option value="absent">Alpa</option>
-            </select>
-          </Field>
+          <p className="inset">
+            Kehadiran murid ·{" "}
+            {b.status === "scheduled" ? "Belum dicatat" : statuses[b.status]}
+            {b.status === "scheduled" &&
+              ". Simpan kehadiran sebelum mengisi evaluasi murid."}
+          </p>
           <details>
             <summary>Riwayat progress · {prior.length} pertemuan</summary>
             {prior.map((x) => (
@@ -472,28 +423,25 @@ export function ReportForm({
             ))}
             {!prior.length && <p>Belum ada laporan sebelumnya.</p>}
           </details>
-          {status === "present" && (
+          {b.status === "present" && (
             <>
               <Field label="Latihan (Exercise)">
                 <input
-                  name="exercise"
+                  {...field(b.id, "exercise", b.evaluation.exercise)}
                   maxLength={180}
-                  defaultValue={b.evaluation.exercise}
                 />
               </Field>
               <Field label="Hasil latihan (Result)">
                 <textarea
-                  name="result"
+                  {...field(b.id, "result", b.progress)}
                   rows={3}
                   maxLength={3000}
-                  defaultValue={b.progress}
                 />
               </Field>
               <Field label="Target pertemuan berikutnya">
                 <textarea
-                  name="next"
+                  {...field(b.id, "next", b.evaluation.next)}
                   maxLength={1500}
-                  defaultValue={b.evaluation.next}
                 />
               </Field>
               <details>
@@ -505,8 +453,7 @@ export function ReportForm({
                         type="number"
                         min={0}
                         max={100}
-                        name={k}
-                        defaultValue={b.evaluation[k]}
+                        {...field(b.id, k, b.evaluation[k])}
                       />
                     </Field>
                   ),

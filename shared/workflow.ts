@@ -160,9 +160,8 @@ export const roles = {
   admin: "Admin",
   coach: "Pelatih",
   student: "Siswa",
-  guardian: "Wali",
 } as const;
-export const roleInput = z.enum(["admin", "coach", "student", "guardian"]);
+export const roleInput = z.enum(["admin", "coach", "student"]);
 export type Role = keyof typeof roles;
 
 export const swimSkills = {

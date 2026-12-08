@@ -144,6 +144,7 @@ export type Desk = {
   lessons: Lesson[];
 };
 export type Detail = Student & {
+  accounts: { account: Pick<InternalUser, "id" | "email" | "active"> }[];
   gender: string | null;
   birthPlace: string;
   birthDate: string;

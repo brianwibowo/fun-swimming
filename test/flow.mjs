@@ -550,39 +550,30 @@ test(
       });
       const staffCookie = cookie;
       const password = randomBytes(22).toString("hex");
-      for (const [role, binding] of [
-        ["coach", { coachId: coach.id }],
-        ["student", { studentIds: [a] }],
-        ["guardian", { studentIds: [a, b] }],
-      ]) {
+      const portalAccounts = [
+        { role: "coach", email: "coach@funswim.test", binding: { coachId: coach.id } },
+        { role: "student", email: "student@funswim.test", binding: { studentIds: [a] } },
+        { role: "student", email: "family@funswim.test", binding: { studentIds: [a, b] } },
+      ];
+      for (const { role, email, binding } of portalAccounts)
+        await call("users", "POST", { role, email, name: role, password, ...binding });
+      for (const invalid of [
+        { role: "student", studentIds: [] },
+        { role: "student", studentIds: [a, a] },
+        { role: "guardian", studentIds: [a, b] },
+      ])
         await call("users", "POST", {
-          role,
-          name: role,
-          email: role + "@funswim.test",
-          password,
-          ...binding,
-        });
-      }
-      await call(
-        "users",
-        "POST",
-        {
-          role: "student",
-          name: "test",
-          email: "badbinding@funswim.test",
-          password,
-          studentIds: [a, b],
-        },
-        400,
-      );
+          name: "test", email: "badbinding@funswim.test", password, ...invalid,
+        }, 400);
       cookie = "";
       await call("auth/login", "POST", {
-        email: "guardian@funswim.test",
+        email: "family@funswim.test",
         role: "admin",
         password,
       });
-      assert.equal((await call("auth/session")).admin.role, "guardian");
+      assert.equal((await call("auth/session")).admin.role, "student");
       await call("desk", "GET", undefined, 403);
+      const familyCookie = cookie;
       cookie = staffCookie;
       const futurePass = await call("passes", "POST", {
         studentId: a,
@@ -598,6 +589,29 @@ test(
         next = await lesson("2090-01-06");
       const booked = await book(future, futurePass),
         other = await book(future, otherPass);
+      const users = await call("users");
+      const family = users.find((u) => u.email === "family@funswim.test");
+      const instructor = users.find((u) => u.email === "coach@funswim.test");
+      const editAccount = (u, extra = {}, expected = 200) =>
+        call("users/" + u.id, "PUT", { name: u.name, active: u.active, ...extra }, expected);
+      assert.deepEqual(family.students.map((s) => s.studentId), [a, b]);
+      await editAccount(instructor, { studentIds: [a] }, 400);
+      await editAccount(family, { studentIds: [] }, 400);
+      await editAccount(family, { studentIds: [a, 2147483647] }, 400);
+      await editAccount(family, { previousStudentIds: [a, b], studentIds: [a] });
+      await editAccount(family, { previousStudentIds: [a, b], studentIds: [a] });
+      await editAccount(family, { previousStudentIds: [a, b], studentIds: [b] }, 409);
+      const renamed = await editAccount(family, { name: "Keluarga Uji" });
+      assert.deepEqual(renamed.students, [{ studentId: a }]);
+      cookie = familyCookie;
+      assert.equal((await call("auth/session")).admin.name, "Keluarga Uji");
+      assert.deepEqual((await call("portal")).students.map((s) => s.id), [a]);
+      await call("bookings/" + other.id + "/check-in", "POST", { version: 0 }, 404);
+      cookie = staffCookie;
+      await editAccount(renamed, { previousStudentIds: [a], studentIds: [a, b] });
+      cookie = familyCookie;
+      assert.deepEqual((await call("portal")).students.map((s) => s.id).sort(), [a, b]);
+      cookie = staffCookie;
       await call("passes/" + futurePass.id + "/access", "PUT", {
         access: "frozen",
       });
@@ -610,10 +624,10 @@ test(
         ).remaining,
         futurePass.remaining,
       );
-      for (const role of ["coach", "student", "guardian"]) {
+      for (const { role, email, binding } of portalAccounts) {
         cookie = "";
         await call("auth/login", "POST", {
-          email: role + "@funswim.test",
+          email,
           password,
         });
         assert.equal((await call("auth/session")).admin.role, role);
@@ -644,10 +658,10 @@ test(
         } else {
           assert.deepEqual(
             portal.students.map((s) => s.id).sort(),
-            (role === "student" ? [a] : [a, b]).sort(),
+            [...binding.studentIds].sort(),
           );
           await mark(first, [], 403);
-          if (role === "student")
+          if (!binding.studentIds.includes(b))
             await call("bookings/" + other.id + "/confirm", "POST", {}, 404);
           await call("bookings/" + booked.id + "/confirm", "POST");
         }
@@ -733,7 +747,7 @@ test(
       cookie = pupilCookie;
       cookie = "";
       await call("auth/login", "POST", {
-        email: "guardian@funswim.test",
+        email: "family@funswim.test",
         password,
       });
       const parentCookie = cookie;

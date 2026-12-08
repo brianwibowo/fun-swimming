@@ -1,10 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LayoutGrid,
   CalendarDays,
-  CheckSquare,
-  FileText,
-  CreditCard,
   Layers,
   UserRound,
   Menu,
@@ -13,22 +10,36 @@ import { api, type Lesson, type Session, type Plan } from "./model";
 import { shortButton } from "./club-view";
 import { Field } from "./forms";
 import { ProfileMenu } from "./profile-menu";
+import { NavigationSidebar } from "./navigation-sidebar";
 import { ThemeSwitch } from "./theme-switch";
 import { UserSettings } from "./user-settings";
-import { FamilyView, type FamilyStudent } from "./family-view";
+import {
+  FamilyView,
+  nextPortalRefresh,
+  type FamilyStudent,
+} from "./family-view";
 import { CoachView } from "./coach-view";
 import { ServiceCatalog } from "./service-catalog";
 type Data = { lessons?: Lesson[]; students?: FamilyStudent[]; plans?: Plan[] };
 const sections = {
   dashboard: { name: "Dashboard", icon: LayoutGrid },
-  lessons: { name: "Kelas & Jadwal", icon: CalendarDays },
-  attendance: { name: "Kehadiran", icon: CheckSquare },
-  reports: { name: "Report & Progress", icon: FileText },
-  members: { name: "Program Saya", icon: CreditCard },
+  lessons: { name: "Jadwal & Sesi", icon: CalendarDays },
   plans: { name: "Katalog Layanan", icon: Layers },
   settings: { name: "Akun saya", icon: UserRound },
 };
-type Page = keyof typeof sections;
+
+function portalRoute(coach: boolean) {
+  const hash = location.hash.slice(1);
+  if (hash === "settings") return hash;
+  if (
+    coach &&
+    (["attendance", "reports", "lessons"].includes(hash) ||
+      /^lessons\/\d+(?:\/(?:kehadiran|laporan)(?:\/\d+)?)?$/.test(hash))
+  )
+    return hash;
+  if (!coach && ["plans", "members", "history"].includes(hash)) return hash;
+  return "dashboard";
+}
 
 export function RolePortal({
   session,
@@ -40,34 +51,54 @@ export function RolePortal({
   onProfile: (s: string) => void;
 }) {
   const coach = session.role === "coach";
-  const pages: Page[] = coach
-    ? ["dashboard", "lessons", "attendance", "reports", "settings"]
-    : ["dashboard", "members", "plans", "settings"];
-  const route = () =>
-    pages.find((p) => p === location.hash.slice(1)) ?? "dashboard";
-  const [page, setPage] = useState<Page>(route),
+  const [page, setPage] = useState(() => portalRoute(coach)),
     [mobile, setMobile] = useState(false);
+  const menuToggle = useRef<HTMLButtonElement>(null);
   const [data, setData] = useState<Data | null>(null),
     [error, setError] = useState(""),
     [message, notify] = useState("");
   const [childId, setChild] = useState(0);
-  async function reload() {
+  const request = useRef(0);
+  const reload = useCallback(async () => {
+    const revision = ++request.current;
     const data = await api<Data>("portal");
+    if (revision !== request.current) return;
     setData(data);
     setError("");
-  }
+  }, []);
   useEffect(() => {
     void reload().catch((e) => setError(e.message));
     const navigate = () => {
-      setPage(route());
+      setPage(portalRoute(coach));
 
       setMobile(false);
       notify("");
     };
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
-  }, [session.id]);
-  const nav = (p: Page) => {
+  }, [session.id, coach, reload]);
+  useEffect(() => {
+    if (!data?.students) return;
+    let active = true;
+    let timer: number;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      void reload().catch(() => {
+        if (active) timer = window.setTimeout(refresh, 30000);
+      });
+    };
+    timer = window.setTimeout(
+      refresh,
+      nextPortalRefresh(data.students) - Date.now() + 200,
+    );
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [data, reload]);
+  const nav = (p: string) => {
     location.hash = p;
     setPage(p);
 
@@ -80,65 +111,56 @@ export function RolePortal({
     await reload();
     notify(msg);
   };
+  const section =
+    page === "settings" || page === "plans"
+      ? page
+      : coach && page !== "dashboard"
+        ? "lessons"
+        : "dashboard";
   const title =
-    page === "dashboard"
+    section === "dashboard"
       ? coach
         ? "Dashboard Pelatih"
-        : "Dashboard Siswa"
-      : coach && page === "lessons"
-        ? "Jadwal Mengajar"
-        : coach && page === "attendance"
-          ? "Absensi Sesi"
-          : coach && page === "reports"
-            ? "Report & Progress Murid"
-            : sections[page].name;
+        : "Beranda"
+      : sections[section].name;
+  const menu = coach
+    ? (["dashboard", "lessons"] as const)
+    : (["dashboard", "plans"] as const);
   return (
     <div className="shell">
-      {mobile && (
-        <button
-          className="menu-scrim"
-          aria-label="Tutup navigasi"
-          onClick={() => setMobile(false)}
-        />
-      )}
-      <aside className={mobile ? "open" : ""} aria-label="Navigasi utama">
+      <NavigationSidebar open={mobile} setOpen={setMobile} toggle={menuToggle}>
         <div className="brand">
           <img src="/fsc-logo.webp" alt="Fun Swimming Course" />
           <b>Management Dashboard</b>
           <small>Club Operations</small>
         </div>
         <nav>
-          {[
-            { label: "Overview", items: ["dashboard"] as Page[] },
-            {
-              label: coach ? "Operasional" : "Area Siswa",
-              items: pages.filter((p) => p !== "dashboard" && p !== "settings"),
-            },
-          ].map((group) => (
-            <div className="nav-group" key={group.label}>
-              <h2>{group.label}</h2>
-              {group.items.map((p) => {
-                const Icon = sections[p].icon;
-                return (
-                  <button
-                    key={p}
-                    aria-current={page === p ? "page" : undefined}
-                    onClick={() => nav(p)}
-                  >
-                    <Icon size={16} />
-                    {sections[p].name}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+          <div className="nav-group">
+            <h2>{coach ? "Area Pelatih" : "Area Siswa"}</h2>
+            {menu.map((p) => {
+              const Icon = sections[p].icon;
+              return (
+                <button
+                  key={p}
+                  aria-current={section === p ? "page" : undefined}
+                  onClick={() => nav(p)}
+                >
+                  <Icon size={16} />
+                  {p === "dashboard" && !coach ? "Beranda" : sections[p].name}
+                </button>
+              );
+            })}
+          </div>
         </nav>
-      </aside>
-      <main className="workspace">
+      </NavigationSidebar>
+      <main className="workspace" inert={mobile}>
         <div className="topbar">
           <button
+            ref={menuToggle}
+            aria-controls="app-navigation"
             className="icon mobile-toggle"
             aria-label="Menu"
+            aria-expanded={mobile}
             onClick={() => setMobile(!mobile)}
           >
             <Menu size={18} />
@@ -158,28 +180,16 @@ export function RolePortal({
         <div className="content">
           <header className="heading">
             <div>
-              <small className="eyebrow">
-                Fun Swimming Course / Management
-              </small>
               <h1>{title}</h1>
-              {page === "dashboard" && (
-                <p>
-                  {coach
-                    ? "Ringkasan murid, sesi, dan kehadiran Anda."
-                    : "Pantau absensi dan perkembangan latihanmu."}
-                </p>
-              )}
             </div>
             {!coach &&
-              page === "dashboard" &&
-              shortButton("Program Saya", () => nav("members"))}
-            {session.role === "guardian" &&
               (data?.students?.length ?? 0) > 1 &&
               child &&
               page !== "settings" &&
               page !== "plans" && (
                 <Field label="Profil siswa">
                   <select
+                    aria-label="Profil siswa"
                     value={child.id}
                     onChange={(e) => {
                       setChild(Number(e.target.value));
@@ -221,10 +231,8 @@ export function RolePortal({
             <>
               {coach ? (
                 <CoachView
-                  key={page}
                   page={page}
                   lessons={lessons}
-                  name={session.name}
                   nav={nav}
                   saved={saved}
                 />
@@ -234,8 +242,14 @@ export function RolePortal({
                 <FamilyView
                   key={child.id}
                   student={child}
-                  program={page === "members"}
-                  onProgram={() => nav("members")}
+                  view={
+                    page === "history"
+                      ? "Riwayat & progres"
+                      : page === "members"
+                        ? "Paket saya"
+                        : "Ringkasan"
+                  }
+                  nav={nav}
                   saved={saved}
                 />
               ) : (

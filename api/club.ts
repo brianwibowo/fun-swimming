@@ -214,6 +214,10 @@ export class ClubController {
       where: { id: studentId },
       include: {
         contact: true,
+        accounts: {
+          select: { account: { select: { id: true, email: true, active: true } } },
+          orderBy: { accountId: "asc" },
+        },
         passes: { orderBy: { id: "desc" } },
         bookings: {
           orderBy: { id: "desc" },

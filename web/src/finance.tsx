@@ -11,6 +11,8 @@ export const invoiceNumber = (i: Invoice) =>
   "INV-FSC-" + i.issued.slice(0, 4) + "-" + String(i.id).padStart(4, "0");
 const received = (i: Invoice) =>
   i.payments.reduce((n, p) => n + (p.voidReason ? 0 : p.amount), 0);
+export const invoiceBalance = (i: Invoice) =>
+  i.cancelled ? 0 : i.amount - received(i);
 function status(i: Invoice) {
   if (i.cancelled) return "Dibatalkan";
   const paid = received(i);
@@ -152,7 +154,8 @@ export function Finance({
                   .length,
                 icon: CalendarClock,
                 selected: filter === "Jatuh tempo",
-                go: () => setFilter(filter === "Jatuh tempo" ? "" : "Jatuh tempo"),
+                go: () =>
+                  setFilter(filter === "Jatuh tempo" ? "" : "Jatuh tempo"),
               },
             ]}
           />
@@ -219,7 +222,7 @@ export function Finance({
             {({ i, pass, name }) => (
               <tr key={i.id}>
                 <td>
-                  <button className="link" onClick={() => open(i.id)}>
+                  <button className="link invoice-number" onClick={() => open(i.id)}>
                     {invoiceNumber(i)}
                   </button>
                 </td>
@@ -366,7 +369,7 @@ export function InvoiceDetail({
   const pass = desk.passes.find((p) => p.id === i.passId);
   const student = desk.students.find((s) => s.id === pass?.studentId);
   const r = i.reservation;
-  const balance = i.amount - received(i);
+  const balance = invoiceBalance(i);
   const [action, setAction] = useState<"pay" | "cancel" | number | null>(
       pay ? "pay" : null,
     ),

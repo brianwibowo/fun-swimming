@@ -501,4 +501,8 @@
   .admin-shell .table-scroll td:first-child .student-cell {
     min-width: 7rem;
   }
+  .admin-shell .table-scroll table:has(.invoice-number) :is(th, td):first-child:not([colspan]) {
+    max-width: none;
+    white-space: nowrap;
+  }
 }

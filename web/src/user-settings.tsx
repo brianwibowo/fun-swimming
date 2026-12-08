@@ -6,6 +6,180 @@ import { Form, Field } from "./forms";
 import { api, type Desk, type InternalUser, type Session } from "./model";
 import { FilterViews, TableFilters, options } from "./table-filters";
 
+export function UserEditor({
+  desk,
+  item,
+  student,
+  saved,
+}: {
+  desk: Desk;
+  item?: InternalUser;
+  student?: Desk["students"][number];
+  saved: (user: InternalUser) => void;
+}) {
+  const [role, setRole] = useState<Role>(item?.role ?? "student");
+  const [studentIds, setStudentIds] = useState<number[]>(
+    student
+      ? [student.id]
+      : (item?.students?.map((link) => link.studentId) ?? []),
+  );
+  const previousIds = item?.students?.map((s) => s.studentId) ?? [];
+  const linksChanged =
+    role === "student" &&
+    (studentIds.length !== previousIds.length ||
+      previousIds.some((id) => !studentIds.includes(id)));
+  return (
+    <Form
+      label={
+        student
+          ? "Buat akses siswa"
+          : item
+            ? "Simpan perubahan"
+            : "Tambah pengguna"
+      }
+      submit={async (v) => {
+        const result = item
+          ? await api<InternalUser>("users/" + item.id, "PUT", {
+              name: v.name,
+              active: v.status === "active",
+              ...(linksChanged && {
+                studentIds,
+                previousStudentIds: previousIds,
+              }),
+            })
+          : await api<InternalUser>("users", "POST", {
+              name: v.name,
+              email: v.email,
+              password: v.password,
+              role,
+              coachId: role === "coach" ? Number(v.coach) : undefined,
+              studentIds: role === "student" ? studentIds : [],
+            });
+        saved(result);
+      }}
+    >
+      <Field label="Nama lengkap">
+        <input
+          name="name"
+          maxLength={100}
+          defaultValue={
+            item?.name ??
+            (student ? (student.guardian || student.name).slice(0, 100) : "")
+          }
+          required
+        />
+      </Field>
+      <Field label="Email">
+        <input
+          name="email"
+          defaultValue={item?.email}
+          readOnly={!!item}
+          type="email"
+          maxLength={254}
+          autoCapitalize="none"
+          spellCheck={false}
+          autoComplete="off"
+          required
+        />
+      </Field>
+      {item ? (
+        <Field label="Status">
+          <select
+            name="status"
+            defaultValue={item.active ? "active" : "inactive"}
+          >
+            <option value="active">Aktif</option>
+            <option value="inactive">Nonaktif</option>
+          </select>
+        </Field>
+      ) : (
+        <>
+          {!student && (
+            <Field label="Peran">
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as Role)}
+              >
+                {Object.entries(roles).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {role === "coach" && (
+            <Field label="Profil pelatih">
+              <select name="coach" required defaultValue="">
+                <option value="">Pilih pelatih</option>
+                {desk.coaches
+                  .filter((c) => c.active)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          )}
+          <PasswordInput
+            name="password"
+            label="Kata sandi awal"
+            minLength={minPasswordLength}
+            autoComplete="new-password"
+          />
+          <small>Minimal {minPasswordLength} karakter.</small>
+        </>
+      )}
+      {role === "student" && !student && (
+        <>
+          <Field label="Profil siswa">
+            <select
+              value=""
+              required={!studentIds.length}
+              onChange={(e) =>
+                setStudentIds([...studentIds, Number(e.target.value)])
+              }
+            >
+              <option value="" disabled>
+                {desk.students.length
+                  ? "Pilih siswa"
+                  : "Daftarkan siswa terlebih dahulu"}
+              </option>
+              {desk.students
+                .filter((s) => !studentIds.includes(s.id))
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} · #{s.id}
+                  </option>
+                ))}
+            </select>
+          </Field>
+          {studentIds.length > 0 && (
+            <div className="table-filter-summary">
+              {desk.students
+                .filter((s) => studentIds.includes(s.id))
+                .map((s) => (
+                  <button
+                    className="filter-chip"
+                    type="button"
+                    key={s.id}
+                    aria-label={"Lepas profil " + s.name + " #" + s.id}
+                    onClick={() =>
+                      setStudentIds(studentIds.filter((id) => id !== s.id))
+                    }
+                  >
+                    {s.name} · #{s.id} ×
+                  </button>
+                ))}
+            </div>
+          )}
+        </>
+      )}
+    </Form>
+  );
+}
+
 function Users({
   session,
   desk,
@@ -19,8 +193,6 @@ function Users({
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [editor, edit] = useState<InternalUser | "new" | null>(null);
-  const [role, setRole] = useState<Role>("student");
-  const [children, selectChildren] = useState<number[]>([]);
   const [q, search] = useState("");
   const [status, filter] = useState("");
   useEffect(() => {
@@ -77,34 +249,17 @@ function Users({
       </Panel>
     );
   if (editor) {
-    const item = editor === "new" ? null : editor;
+    const item = editor === "new" ? undefined : editor;
     return (
       <Panel
         title={item ? "Edit pengguna" : "Tambah pengguna"}
         action={shortButton("Kembali", () => edit(null))}
       >
         <div className="user-form">
-          <Form
-            label={item ? "Simpan perubahan" : "Tambah pengguna"}
-            submit={async (v) => {
-              const result = item
-                ? await api<InternalUser>("users/" + item.id, "PUT", {
-                    name: v.name,
-                    active: v.status === "active",
-                  })
-                : await api<InternalUser>("users", "POST", {
-                    name: v.name,
-                    email: v.email,
-                    password: v.password,
-                    role,
-                    coachId: role === "coach" ? Number(v.coach) : undefined,
-                    studentIds:
-                      role === "student"
-                        ? [Number(v.student)]
-                        : role === "guardian"
-                          ? children
-                          : [],
-                  });
+          <UserEditor
+            desk={desk}
+            item={item}
+            saved={(result) => {
               setUsers((old) =>
                 item
                   ? old!.map((u) => (u.id === result.id ? result : u))
@@ -117,112 +272,7 @@ function Users({
                   : "Pengguna ditambahkan.",
               );
             }}
-          >
-            <Field label="Nama lengkap">
-              <input
-                name="name"
-                maxLength={100}
-                defaultValue={item?.name}
-                required
-              />
-            </Field>
-            <Field label="Email">
-              <input
-                name="email"
-                defaultValue={item?.email}
-                readOnly={!!item}
-                type="email"
-                maxLength={254}
-                autoCapitalize="none"
-                spellCheck={false}
-                autoComplete="off"
-                required
-              />
-            </Field>
-            {item ? (
-              <Field label="Status">
-                <select
-                  name="status"
-                  defaultValue={item.active ? "active" : "inactive"}
-                >
-                  <option value="active">Aktif</option>
-                  <option value="inactive">Nonaktif</option>
-                </select>
-              </Field>
-            ) : (
-              <>
-                <Field label="Peran">
-                  <select
-                    value={role}
-                    onChange={(e) => setRole(e.target.value as Role)}
-                  >
-                    {Object.entries(roles).map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                {role === "coach" && (
-                  <Field label="Profil pelatih">
-                    <select name="coach" required defaultValue="">
-                      <option value="">Pilih pelatih</option>
-                      {desk.coaches
-                        .filter((c) => c.active)
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                    </select>
-                  </Field>
-                )}
-                {role === "student" && (
-                  <Field label="Profil siswa">
-                    <select name="student" required defaultValue="">
-                      <option value="">Pilih siswa</option>
-                      {desk.students.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} · #{s.id}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                )}
-                {role === "guardian" && (
-                  <fieldset>
-                    <legend>Siswa yang diasuh</legend>
-                    {!desk.students.length && (
-                      <p>Daftarkan siswa terlebih dahulu.</p>
-                    )}
-                    {desk.students.map((s) => (
-                      <label className="child-option" key={s.id}>
-                        <input
-                          type="checkbox"
-                          checked={children.includes(s.id)}
-                          onChange={(e) =>
-                            selectChildren(
-                              e.target.checked
-                                ? [...children, s.id]
-                                : children.filter((id) => id !== s.id),
-                            )
-                          }
-                        />
-                        {s.name} · #{s.id}
-                      </label>
-                    ))}
-                  </fieldset>
-                )}
-                <PasswordInput
-                  name="password"
-                  label="Kata sandi awal"
-                  minLength={minPasswordLength}
-                  autoComplete="new-password"
-                />
-                <small>Minimal {minPasswordLength} karakter.</small>
-              </>
-            )}
-          </Form>
+          />
         </div>
       </Panel>
     );
@@ -235,11 +285,7 @@ function Users({
   return (
     <Panel
       title="Manajemen pengguna"
-      action={shortButton("Tambah pengguna", () => {
-        setRole("student");
-        selectChildren([]);
-        edit("new");
-      })}
+      action={shortButton("Tambah pengguna", () => edit("new"))}
     >
       <TableFilters
         search={q}

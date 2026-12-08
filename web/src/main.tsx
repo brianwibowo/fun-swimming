@@ -1,11 +1,12 @@
 import { ServiceBooking, RecentBookings } from "./service-booking";
 import { LessonCalendar } from "./lesson-calendar";
 import { PaginatedList } from "./pagination";
-import { Dialog } from "./dialog";
+import { Dialog, DialogExit } from "./dialog";
 import { TableFilters, FilterViews, options } from "./table-filters";
 import React, { useEffect, useRef, useState } from "react";
 import { ThemeProvider } from "next-themes";
 import { ProfileMenu } from "./profile-menu";
+import { NavigationSidebar } from "./navigation-sidebar";
 import { ThemeSwitch } from "./theme-switch";
 import { createRoot } from "react-dom/client";
 import { CalendarDays, ListChecks, Menu, Plus, Bell } from "lucide-react";
@@ -18,7 +19,14 @@ import {
   type Session,
   type Lesson,
 } from "./model";
-import { Attendance, EditPlan, Issue, NewLesson, Register } from "./forms";
+import {
+  Attendance,
+  EditPlan,
+  Issue,
+  NewLesson,
+  Register,
+  ScheduleStudent,
+} from "./forms";
 import {
   AttendancePage,
   Catalog,
@@ -28,17 +36,24 @@ import {
   StudentsTable,
   groups,
   pages,
+  sessionTabs,
   passStatus,
   shortButton,
   type Page,
 } from "./club-view";
 import { Coaches, CoachForm, Reports, ReportForm } from "./operations";
 import { exportCsv } from "./export";
-import { UserSettings } from "./user-settings";
+import { UserEditor, UserSettings } from "./user-settings";
 import { RolePortal } from "./role-portal";
 import { Login } from "./access";
 import { SelectAttendance } from "./forms";
-import { Finance, InvoiceDetail, NewInvoice, SelectPayment } from "./finance";
+import {
+  Finance,
+  InvoiceDetail,
+  NewInvoice,
+  SelectPayment,
+  invoiceBalance,
+} from "./finance";
 import "@fontsource-variable/plus-jakarta-sans";
 import "./theme/theme.css";
 import "./style.css";
@@ -60,6 +75,7 @@ type Modal =
       type:
         | "detail"
         | "issue"
+        | "schedulePass"
         | "attendance"
         | "editPlan"
         | "editCoach"
@@ -71,6 +87,9 @@ type Modal =
       pay?: boolean;
       passId?: number;
       planId?: number;
+      returnLessonId?: number;
+      bookingId?: number;
+      returnStudentId?: number;
     };
 function Brand() {
   return (
@@ -88,11 +107,17 @@ function Brand() {
 }
 function Profile({
   id,
+  desk,
   issue,
+  schedule,
+  invoice,
   updated,
 }: {
   id: number;
+  desk: Desk;
   issue: () => void;
+  schedule: (passId: number) => void;
+  invoice: (invoiceId: number, pay: boolean) => void;
   updated: () => Promise<void>;
 }) {
   const [detail, setDetail] = useState<Detail | null>(null),
@@ -110,20 +135,32 @@ function Profile({
       live = false;
     };
   }, [id]);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<"profile" | "access" | null>(null);
+  const requestExit = React.useContext(DialogExit);
   if (!detail) return <p>{error || "Memuat profil…"}</p>;
   const d = detail;
-  if (editing)
+  if (editing === "access")
     return (
       <>
-        <button className="secondary" onClick={() => setEditing(false)}>
+        {shortButton("Kembali ke profil", () => requestExit(() => setEditing(null)))}
+        <h3>Akses siswa · {d.name}</h3>
+        <UserEditor desk={desk} student={d} saved={({ id, email, active }) => {
+          setDetail({ ...d, accounts: [...(d.accounts ?? []), { account: { id, email, active } }] });
+          setEditing(null);
+        }} />
+      </>
+    );
+  if (editing === "profile")
+    return (
+      <>
+        <button className="secondary" onClick={() => requestExit(() => setEditing(null))}>
           Kembali ke profil
         </button>
         <Register
           initial={d}
           saved={async () => {
             setDetail(await api<Detail>("students/" + id));
-            setEditing(false);
+            setEditing(null);
             await updated();
           }}
         />
@@ -142,9 +179,18 @@ function Profile({
         </div>
       </div>
       <div className="toolbar">
-        {shortButton("Edit profil", () => setEditing(true))}
+        {shortButton("Edit profil", () => setEditing("profile"))}
+        {!d.accounts?.length && shortButton("Buat akses siswa", () => setEditing("access"))}
         {shortButton("Cetak progres", () => window.print())}
       </div>
+      {!!d.accounts?.length && (
+        <section aria-label="Akses siswa">
+          <h3>Akses siswa</h3>
+          {d.accounts.map(({ account }) => (
+            <p key={account.id}>{account.email} · {account.active ? "Aktif" : "Nonaktif"}</p>
+          ))}
+        </section>
+      )}
       <article className="progress-print">
         <h3>Perkembangan {d.name}</h3>
         {d.bookings
@@ -190,20 +236,39 @@ function Profile({
         </button>
       </div>
       {d.passes.length ? (
-        d.passes.map((p) => (
-          <div className="pass" key={p.id}>
-            <div>
-              <b>{p.name}</b>
-              <small>
-                #{p.id} · {displayDate(p.start)}
-                {p.end ? " – " + displayDate(p.end) : " · tanpa batas tanggal"}
-              </small>
+        d.passes.map((p) => {
+          const bill = desk.invoices.find(
+            (i) => i.passId === p.id && !i.cancelled,
+          );
+          const payable = !!bill && invoiceBalance(bill) > 0;
+          return (
+            <div className="pass" key={p.id}>
+              <div>
+                <b>{p.name}</b>
+                <small>
+                  #{p.id} · {displayDate(p.start)}
+                  {p.end
+                    ? " – " + displayDate(p.end)
+                    : " · tanpa batas tanggal"}
+                </small>
+                <div className="toolbar">
+                  {p.access === "active" &&
+                    p.remaining > 0 &&
+                    (!p.end || p.end >= dayInJakarta()) &&
+                    shortButton("Jadwalkan sesi", () => schedule(p.id))}
+                  {bill &&
+                    shortButton(
+                      payable ? "Catat pembayaran" : "Lihat invoice",
+                      () => invoice(bill.id, payable),
+                    )}
+                </div>
+              </div>
+              <span className="badge">
+                {passStatus(p)} · {p.remaining}/{p.credits} sesi
+              </span>
             </div>
-            <span className="badge">
-              {passStatus(p)} · {p.remaining}/{p.credits} sesi
-            </span>
-          </div>
-        ))
+          );
+        })
       ) : (
         <p className="subtle">Belum ada paket.</p>
       )}
@@ -305,6 +370,8 @@ function Lessons({
 }
 function pageFromUrl(): Page {
   const key = location.hash.slice(1);
+  const sessionTab = sessionTabs.find((tab) => tab.route === key);
+  if (sessionTab) return sessionTab.route;
   return Object.hasOwn(pages, key) ? (key as Page) : "dashboard";
 }
 function App() {
@@ -317,8 +384,8 @@ function App() {
     [query, setQuery] = useState(""),
     [dateFilter, setFilter] = useState(""),
     [mobile, setMobile] = useState(false);
+  const menuToggle = useRef<HTMLButtonElement>(null);
   const [session, setSession] = useState<Session | null>(null);
-  const [scheduleView, setScheduleView] = useState("Kalender");
   const [catalogView, setCatalogView] = useState("Layanan");
   const [accountViewVersion, resetAccountView] = useState(0);
   const [loginMessage, setLoginMessage] = useState("");
@@ -330,13 +397,14 @@ function App() {
   const [program, setProgram] = useState("");
   const [coachFilter, setCoachFilter] = useState(""),
     [groupFilter, setGroupFilter] = useState("");
-  const load = async () => {
+  const load = async (onLoaded?: (d: Desk) => void) => {
     const revision = generation.current;
     const d = await api<Desk>("desk");
     if (revision !== generation.current) return;
     setDesk(d);
     setAuth("in");
     setError("");
+    onLoaded?.(d);
   };
   const clearAccess = (message: string) => {
     generation.current++;
@@ -367,8 +435,13 @@ function App() {
     setSession(admin);
     setLoginMessage("");
     setPage(pageFromUrl());
-    if (admin.role === "admin") await load();
-    else {
+    if (admin.role === "admin") {
+      const view = window.history.state?.fscReport;
+      await load((data) => {
+        if (view?.accountId === admin.id && view.page === pageFromUrl() && data.lessons.some((l) => l.id === view.lessonId))
+          setModal({ type: "report", id: view.lessonId, bookingId: view.bookingId });
+      });
+    } else {
       setDesk(null);
       setAuth("in");
       setError("");
@@ -429,6 +502,16 @@ function App() {
       document.removeEventListener("visibilitychange", check);
     };
   }, [session]);
+  useEffect(() => {
+    if (auth === "loading") return;
+    const state = { ...window.history.state };
+    if (modal?.type === "report" && session?.role === "admin") {
+      state.fscReport = { accountId: session.id, lessonId: modal.id, bookingId: modal.bookingId, page };
+    } else if (state.fscReport) {
+      delete state.fscReport;
+    } else return;
+    window.history.replaceState(state, "");
+  }, [auth, session?.id, modal, page]);
   useEffect(() => {
     if (notice) {
       const timer = setTimeout(() => setNotice(""), 4000);
@@ -549,10 +632,19 @@ function App() {
   ].sort();
   const openStudent = (id: number) => setModal({ type: "detail", id });
   const openLesson = (id: number) => setModal({ type: "attendance", id });
+  const schedulingPass =
+    modal?.type === "schedulePass"
+      ? desk.passes.find((p) => p.id === modal.id)
+      : null;
   const lesson =
-    modal?.type === "attendance"
+    modal?.type === "attendance" || modal?.type === "report"
       ? desk.lessons.find((l) => l.id === modal.id)
       : null;
+  const sessionTab = sessionTabs.find((tab) => tab.route === page);
+  const menuPage = Object.hasOwn(pages, page)
+    ? (page as keyof typeof pages)
+    : "lessons";
+  const sessionTitle = lesson?.groupName || lesson?.program || "Sesi latihan";
   const plan =
     modal?.type === "editPlan"
       ? desk.plans.find((p) => p.id === modal.id)
@@ -563,12 +655,13 @@ function App() {
     newLesson: "Pertemuan baru",
     detail: "Profil murid",
     issue: "Aktifkan paket murid",
-    attendance: lesson?.program || "Kehadiran",
+    schedulePass: "Jadwalkan sesi",
+    attendance: sessionTitle,
     editPlan: "Edit paket",
     newPlan: "Tambah layanan & paket",
     newCoach: "Tambah pelatih",
     editCoach: "Edit profil pelatih",
-    report: "Laporan latihan",
+    report: sessionTitle,
     editLesson: "Edit jadwal pertemuan",
     serviceBooking: "Booking layanan",
     invoice: "Detail invoice",
@@ -582,14 +675,7 @@ function App() {
       className={"shell admin-shell" + (compact ? " compact" : "")}
       style={{ "--club-color": desk.settings.color } as React.CSSProperties}
     >
-      {mobile && (
-        <button
-          className="menu-scrim"
-          aria-label="Tutup navigasi"
-          onClick={() => setMobile(false)}
-        />
-      )}
-      <aside className={mobile ? "open" : ""} aria-label="Navigasi utama">
+      <NavigationSidebar open={mobile} setOpen={setMobile} toggle={menuToggle}>
         <Brand />
         <nav>
           {groups.map((g) => (
@@ -606,7 +692,7 @@ function App() {
                 return (
                   <button
                     key={p}
-                    aria-current={page === p ? "page" : undefined}
+                    aria-current={menuPage === p ? "page" : undefined}
                     onClick={() => nav(p)}
                   >
                     <Icon size={16} />
@@ -618,10 +704,12 @@ function App() {
             </div>
           ))}
         </nav>
-      </aside>
-      <main className="workspace">
+      </NavigationSidebar>
+      <main className="workspace" inert={mobile}>
         <div className="topbar">
           <button
+            ref={menuToggle}
+            aria-controls="app-navigation"
             className="icon mobile-toggle"
             aria-label="Menu"
             aria-expanded={mobile}
@@ -630,7 +718,7 @@ function App() {
             <Menu size={18} />
           </button>
           <span className="crumb">
-            {desk.settings.name} <i>›</i> <b>{pages[page].name}</b>
+            {desk.settings.name} <i>›</i> <b>{pages[menuPage].name}</b>
           </span>
           <div className="top-actions">
             {expiring.length > 0 && (
@@ -660,7 +748,7 @@ function App() {
         <div className="content">
           <header className="heading">
             <div>
-              <h1>{pages[page].name}</h1>
+              <h1>{pages[menuPage].name}</h1>
               {page === "dashboard" && (
                 <p>
                   {new Intl.DateTimeFormat("id-ID", {
@@ -672,17 +760,12 @@ function App() {
             </div>
             <div className="head-actions">
               {page === "attendance" && (
-                <>
-                  {shortButton("Tambah sesi", () =>
-                    setModal({ type: "newLesson" }),
-                  )}
-                  <button
-                    className="primary"
-                    onClick={() => setModal({ type: "selectAttendance" })}
-                  >
-                    Input Kehadiran
-                  </button>
-                </>
+                <button
+                  className="primary"
+                  onClick={() => setModal({ type: "selectAttendance" })}
+                >
+                  Input Kehadiran
+                </button>
               )}
               {page === "finance" && (
                 <button
@@ -720,17 +803,19 @@ function App() {
                 </button>
               )}
 
-              {(page === "students" || page === "lessons") && (
+              {(page === "students" ||
+                page === "lessons" ||
+                page === "lessons/list") && (
                 <button
                   className="primary"
                   onClick={() =>
                     setModal({
-                      type: page === "lessons" ? "newLesson" : "register",
+                      type: page === "students" ? "register" : "newLesson",
                     })
                   }
                 >
                   <Plus size={15} />
-                  {page === "lessons" ? "Buat pertemuan" : "Daftarkan murid"}
+                  {page === "students" ? "Daftarkan murid" : "Buat pertemuan"}
                 </button>
               )}
             </div>
@@ -799,54 +884,63 @@ function App() {
               />
             </Panel>
           )}
-          {page === "lessons" && (
-            <>
-              <FilterViews
-                label="Tampilan jadwal"
-                views={["Kalender", "Daftar pertemuan"]}
-                value={scheduleView}
-                change={setScheduleView}
-              />
-              {scheduleView === "Kalender" ? (
-                <LessonCalendar lessons={desk.lessons} open={openLesson} />
-              ) : (
-                <Panel
-                  title="Jadwal latihan"
-                  sub="Pilih pertemuan untuk mengatur peserta, mencatat absensi, atau mengubah jadwal."
+          {sessionTab && (
+            <div
+              className="filter-views"
+              role="group"
+              aria-label="Tampilan sesi"
+            >
+              {sessionTabs.map((tab) => (
+                <button
+                  key={tab.route}
+                  type="button"
+                  aria-pressed={tab.route === page}
+                  onClick={() => nav(tab.route)}
                 >
-                  <TableFilters
-                    hint="Cari kelas, pelatih, atau lokasi"
-                    search={query}
-                    changeSearch={setQuery}
-                    fields={[
-                      {
-                        label: "Tanggal latihan",
-                        type: "date",
-                        value: dateFilter,
-                        change: setFilter,
-                      },
-                      {
-                        label: "Pelatih",
-                        all: "Semua pelatih",
-                        value: coachFilter,
-                        options: options(
-                          [...new Set(desk.lessons.map((l) => l.coach))].sort(),
-                        ),
-                        change: setCoachFilter,
-                      },
-                    ]}
-                    count={schedule.length}
-                    unit="pertemuan"
-                  />
-                  <PaginatedList
-                    rows={schedule}
-                    filters={[query, dateFilter, coachFilter]}
-                  >
-                    {(visible) => <Lessons items={visible} open={openLesson} />}
-                  </PaginatedList>
-                </Panel>
-              )}
-            </>
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {page === "lessons" && (
+            <LessonCalendar lessons={desk.lessons} open={openLesson} />
+          )}
+          {page === "lessons/list" && (
+            <Panel
+              title="Jadwal latihan"
+              sub="Pilih pertemuan untuk mengatur peserta, mencatat absensi, atau mengubah jadwal."
+            >
+              <TableFilters
+                hint="Cari kelas, pelatih, atau lokasi"
+                search={query}
+                changeSearch={setQuery}
+                fields={[
+                  {
+                    label: "Tanggal latihan",
+                    type: "date",
+                    value: dateFilter,
+                    change: setFilter,
+                  },
+                  {
+                    label: "Pelatih",
+                    all: "Semua pelatih",
+                    value: coachFilter,
+                    options: options(
+                      [...new Set(desk.lessons.map((l) => l.coach))].sort(),
+                    ),
+                    change: setCoachFilter,
+                  },
+                ]}
+                count={schedule.length}
+                unit="pertemuan"
+              />
+              <PaginatedList
+                rows={schedule}
+                filters={[query, dateFilter, coachFilter]}
+              >
+                {(visible) => <Lessons items={visible} open={openLesson} />}
+              </PaginatedList>
+            </Panel>
           )}
           {page === "attendance" && (
             <AttendancePage desk={desk} open={openLesson} />
@@ -895,7 +989,9 @@ function App() {
           {page === "reports" && (
             <Reports
               desk={desk}
-              edit={(id) => setModal({ type: "report", id })}
+              edit={(id, bookingId) =>
+                setModal({ type: "report", id, bookingId })
+              }
               openStudent={openStudent}
             />
           )}
@@ -918,7 +1014,7 @@ function App() {
           )}
         </div>
       </main>
-      {notice && (
+      {notice && !lesson && (
         <div className="toast" role="status">
           <ListChecks size={18} />
           {notice}
@@ -927,8 +1023,24 @@ function App() {
       {modal && (
         <Dialog
           title={titles[modal.type]}
-          close={() => setModal(null)}
-          key={modal.type + ("id" in modal ? modal.id : "")}
+          confirmDiscard={modal.type === "register" || modal.type === "detail" ? "Buang isian yang belum disimpan?" : undefined}
+          close={() => {
+            if (modal.type === "editLesson") openLesson(modal.id);
+            else if (modal.type === "detail" && modal.returnLessonId)
+              openLesson(modal.returnLessonId);
+            else if ("returnStudentId" in modal && modal.returnStudentId)
+              setModal({
+                type: "detail",
+                id: modal.returnStudentId,
+                returnLessonId: modal.returnLessonId,
+              });
+            else setModal(null);
+          }}
+          key={
+            lesson
+              ? "session-" + lesson.id
+              : modal.type + ("id" in modal ? modal.id : "")
+          }
         >
           {modal.type === "alerts" && (
             <>
@@ -977,11 +1089,46 @@ function App() {
           {modal.type === "detail" && (
             <Profile
               id={modal.id}
+              desk={desk}
+              schedule={(id) =>
+                setModal({
+                  type: "schedulePass",
+                  id,
+                  returnStudentId: modal.id,
+                  returnLessonId: modal.returnLessonId,
+                })
+              }
+              invoice={(id, pay) =>
+                setModal({
+                  type: "invoice",
+                  id,
+                  pay,
+                  returnStudentId: modal.id,
+                  returnLessonId: modal.returnLessonId,
+                })
+              }
               updated={async () => {
                 await load();
                 setNotice("Profil diperbarui.");
               }}
-              issue={() => setModal({ type: "issue", id: modal.id })}
+              issue={() =>
+                setModal({
+                  type: "issue",
+                  id: modal.id,
+                  returnStudentId: modal.id,
+                  returnLessonId: modal.returnLessonId,
+                })
+              }
+            />
+          )}
+          {schedulingPass && (
+            <ScheduleStudent
+              desk={desk}
+              pass={schedulingPass}
+              reload={load}
+              booked={(id) =>
+                done("Murid ditambahkan ke sesi.", { type: "attendance", id })
+              }
             />
           )}
           {needsCatalog && (
@@ -1002,7 +1149,13 @@ function App() {
               studentId={modal.id}
               initialPlanId={modal.planId}
               previous={desk.passes.find((p) => p.id === modal.passId)}
-              saved={(m) => done(m, { type: "detail", id: modal.id })}
+              saved={(m) =>
+                done(m, {
+                  type: "detail",
+                  id: modal.id,
+                  returnLessonId: modal.returnLessonId,
+                })
+              }
             />
           )}
           {modal.type === "newLesson" && !needsCatalog && (
@@ -1022,13 +1175,6 @@ function App() {
                   : undefined
               }
               saved={() => done("Profil pelatih tersimpan.", null)}
-            />
-          )}
-          {modal.type === "report" && (
-            <ReportForm
-              history={desk.lessons}
-              lesson={desk.lessons.find((l) => l.id === modal.id)!}
-              saved={() => done("Laporan dan evaluasi tersimpan.", null)}
             />
           )}
           {modal.type === "anyPass" &&
@@ -1063,6 +1209,13 @@ function App() {
               issue={() => setModal({ type: "anyPass" })}
             />
           )}
+          {modal.type === "invoice" && modal.returnStudentId && (
+            <div className="toolbar no-print">
+              {shortButton("Kembali ke profil murid", () =>
+                setModal({ type: "detail", id: modal.returnStudentId!, returnLessonId: modal.returnLessonId }),
+              )}
+            </div>
+          )}
           {modal.type === "invoice" && (
             <InvoiceDetail
               desk={desk}
@@ -1079,27 +1232,60 @@ function App() {
             />
           )}
           {lesson && (
-            <div className="toolbar">
-              {!lesson.reportVersion &&
-                lesson.coachAttendance === "scheduled" &&
-                lesson.bookings.every((b) => b.version === 0) &&
-                shortButton("Edit jadwal", () =>
-                  setModal({ type: "editLesson", id: lesson.id }),
-                )}
-              {shortButton("Laporan latihan", () =>
-                setModal({ type: "report", id: lesson.id }),
+            <>
+              <FilterViews
+                label="Detail sesi"
+                views={["Peserta & absensi", "Laporan latihan"]}
+                value={
+                  modal.type === "attendance"
+                    ? "Peserta & absensi"
+                    : "Laporan latihan"
+                }
+                change={(view) =>
+                  setModal({
+                    type:
+                      view === "Peserta & absensi" ? "attendance" : "report",
+                    id: lesson.id,
+                    bookingId: "bookingId" in modal ? modal.bookingId : undefined,
+                  })
+                }
+              />
+              {notice && (
+                <p className="inset" role="status">
+                  {notice}
+                </p>
               )}
-            </div>
-          )}
-          {lesson && (
-            <Attendance
-              desk={desk}
-              lesson={lesson}
-              refresh={(m, id) =>
-                done(m, { type: "attendance", id: id ?? lesson.id })
-              }
-              openStudent={openStudent}
-            />
+              <div hidden={modal.type !== "attendance"}>
+                {!lesson.reportVersion &&
+                  lesson.coachAttendance === "scheduled" &&
+                  lesson.bookings.every((b) => b.version === 0) && (
+                    <div className="toolbar">
+                      {shortButton("Edit jadwal", () =>
+                        setModal({ type: "editLesson", id: lesson.id }),
+                      )}
+                    </div>
+                  )}
+                <Attendance
+                  desk={desk}
+                  lesson={lesson}
+                  refresh={(m, id) =>
+                    done(m, { type: "attendance", id: id ?? lesson.id, bookingId: (!id || id === lesson.id) && "bookingId" in modal ? modal.bookingId : undefined })
+                  }
+                  openStudent={(id) =>
+                    setModal({ type: "detail", id, returnLessonId: lesson.id })
+                  }
+                />
+              </div>
+              <div hidden={modal.type !== "report"}>
+                <ReportForm
+                  history={desk.lessons}
+                  lesson={lesson}
+                  bookingId={"bookingId" in modal ? modal.bookingId : undefined}
+                  selectBooking={(bookingId) => setModal({ type: "report", id: lesson.id, bookingId })}
+                  saved={async () => { await load(); setNotice(""); }}
+                />
+              </div>
+            </>
           )}
           {modal.type === "serviceBooking" && (
             <ServiceBooking

@@ -13,7 +13,6 @@ import {
   UserRound,
   Layers,
   CalendarDays,
-  FileText,
   WalletCards,
   CreditCard,
   Settings,
@@ -48,19 +47,9 @@ export const pages = {
     description: "Kelola profil, lisensi, dan penugasan pelatih FSC.",
   },
   lessons: {
-    name: "Kelas & Jadwal",
+    name: "Jadwal & Sesi",
     icon: CalendarDays,
     description: "Kelola jenis layanan, pelatih, waktu, dan lokasi latihan.",
-  },
-  attendance: {
-    name: "Kehadiran",
-    icon: CheckSquare,
-    description: "Catat kehadiran murid berdasarkan sesi latihan.",
-  },
-  reports: {
-    name: "Report & Progress",
-    icon: FileText,
-    description: "Isi laporan harian dan evaluasi keterampilan per murid.",
   },
   plans: {
     name: "Katalog Layanan",
@@ -85,10 +74,17 @@ export const pages = {
     description: "",
   },
 };
-export type Page = keyof typeof pages;
-export const groups: { label: string; pages: Page[] }[] = [
+export const sessionTabs = [
+  { route: "lessons", label: "Kalender" },
+  { route: "lessons/list", label: "Daftar pertemuan" },
+  { route: "attendance", label: "Rekap kehadiran" },
+  { route: "reports", label: "Perkembangan murid" },
+] as const;
+type MenuPage = keyof typeof pages;
+export type Page = MenuPage | (typeof sessionTabs)[number]["route"];
+export const groups: { label: string; pages: MenuPage[] }[] = [
   { label: "Ringkasan", pages: ["dashboard", "students", "coaches"] },
-  { label: "Operasional", pages: ["lessons", "attendance", "reports"] },
+  { label: "Operasional", pages: ["lessons"] },
   { label: "Bisnis", pages: ["plans", "finance", "members"] },
   { label: "Pengaturan", pages: ["settings"] },
 ];

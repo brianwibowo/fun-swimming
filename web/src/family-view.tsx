@@ -8,8 +8,8 @@ import {
 } from "../../shared/workflow";
 import { api, displayDate, type Pass, type Lesson } from "./model";
 import { Panel, Table, passStatus, shortButton } from "./club-view";
-import { Form } from "./forms";
-import { Field } from "./forms";
+import { Form, Field } from "./forms";
+import { FilterViews } from "./table-filters";
 
 type FamilyPass = Pick<
   Pass,
@@ -54,340 +54,367 @@ function current(p: FamilyPass, today: string) {
     (!p.end || p.end >= today)
   );
 }
+function startsAt(b: FamilyBooking) {
+  return Date.parse(b.lesson.date + "T" + b.lesson.time + ":00+07:00");
+}
+function endsAt(b: FamilyBooking) {
+  return b.confirmBy
+    ? Date.parse(b.confirmBy)
+    : startsAt(b) + b.lesson.duration * 60000;
+}
+export function nextPortalRefresh(students: FamilyStudent[]) {
+  const now = Date.now();
+  let next = Date.parse(dayInJakarta() + "T00:00:00+07:00") + 86400000;
+  for (const student of students) {
+    for (const b of student.bookings) {
+      if (b.status !== "scheduled") continue;
+      for (const boundary of [startsAt(b), endsAt(b)])
+        if (boundary > now && boundary < next) next = boundary;
+    }
+  }
+  return next;
+}
+const views = ["Ringkasan", "Paket saya", "Riwayat & progres"] as const;
+const routes = ["dashboard", "members", "history"];
+
 export function FamilyView({
-  student: s,
-  program,
-  onProgram,
+  student,
+  view,
+  nav,
   saved,
 }: {
   student: FamilyStudent;
-  program: boolean;
-  onProgram: () => void;
+  view: (typeof views)[number];
+  nav: (route: string) => void;
   saved: (msg: string) => Promise<void>;
 }) {
   const today = dayInJakarta();
-  const [chosen, choose] = useState<number | null>(null);
-  const active = s.passes.filter((p) => current(p, today));
-  const p =
-    (program && s.passes.find((p) => p.id === chosen)) ||
+  const [chosen, choose] = useState(0);
+  const [historyPass, filterHistory] = useState(0);
+  const active = student.passes.filter((p) => current(p, today));
+  const pass =
+    student.passes.find((p) => p.id === chosen) ||
     active[0] ||
-    s.passes[0];
-  const bks = program
-    ? s.bookings.filter((b) => b.passId === p?.id)
-    : s.bookings;
-  const agenda = bks
-    .filter((b) => b.status === "scheduled" && b.lesson.date >= today)
+    student.passes[0];
+  const agenda = student.bookings
+    .filter((b) => b.status === "scheduled" && endsAt(b) > Date.now())
     .sort((a, b) =>
       (a.lesson.date + a.lesson.time).localeCompare(
         b.lesson.date + b.lesson.time,
       ),
     );
-  const reports = bks.filter((b) => b.status === "present" && b.reportedAt);
-  const year = dayInJakarta(new Date(s.createdAt)).slice(0, 4);
-  const memberId = "FSC-" + year + "-" + String(s.id).padStart(4, "0");
-  const [checkedId, setCheckedId] = useState<number | null>(null);
-  const justChecked = bks.find(
-    (b) => b.id === checkedId && b.status === "present",
+  const nextSession = agenda.find((b) => b.canCheckIn) || agenda[0];
+  const attendedToday = student.bookings.filter(
+    (b) =>
+      b.status === "present" &&
+      (b.lesson.date === today ||
+        (b.confirmedAt && dayInJakarta(new Date(b.confirmedAt)) === today)),
   );
-  const displayed = justChecked
-    ? [justChecked, ...agenda.slice(0, 1)]
-    : agenda.slice(0, 1);
-  const next = agenda[0]?.lesson;
-  const usage = p
-    ? Math.round(((p.credits - p.remaining) * 100) / p.credits)
-    : 0;
-  const daysRemaining = p?.end
-    ? Math.max(
-        0,
-        Math.floor((Date.parse(p.end) - Date.parse(today)) / 86400000) + 1,
-      )
-    : null;
-  const duration = p?.end
-    ? Math.floor((Date.parse(p.end) - Date.parse(p.start)) / 86400000) + 1
-    : null;
-  const elapsed =
-    duration && daysRemaining !== null
-      ? Math.max(
-          0,
-          Math.min(100, Math.round(100 * (1 - daysRemaining / duration))),
-        )
-      : null;
-  const scoreRows = Object.entries(swimSkills).flatMap(([key, label]) => {
-    const skill = key as keyof typeof swimSkills;
-    const booking = reports.find((b) => b.evaluation[skill] != null);
-    return booking ? [{ label, score: booking.evaluation[skill]! }] : [];
-  });
+  const bookings = student.bookings.filter(
+    (b) => !historyPass || b.passId === historyPass,
+  );
+  const year = dayInJakarta(new Date(student.createdAt)).slice(0, 4);
+  const memberId = "FSC-" + year + "-" + String(student.id).padStart(4, "0");
   return (
     <div className="family-view">
-      {!program && (
-        <section className="panel role-welcome">
-          <div>
-            <small>{program ? "Program Saya" : "Area Siswa / Wali"}</small>
-            <h2>{program ? s.name : "Halo, " + s.name + "!"}</h2>
-            <p>
-              {program
-                ? "Detail paket dan pemakaian sesi."
-                : "Ringkasan kehadiran dan progres latihanmu."}
-            </p>
-          </div>
-          <span className="avatar">
-            {s.name
-              .split(" ")
-              .slice(0, 2)
-              .map((w) => w[0])
-              .join("")}
-          </span>
-        </section>
-      )}
-      <section className="member-card" aria-label="Kartu membership siswa">
-        <header>
-          <img src="/fsc-logo.webp" alt="Fun Swimming Course" />
-          <span>
-            {active.length ? "Anggota aktif" : p ? passStatus(p) : "Terdaftar"}
-          </span>
-        </header>
-        {program && p ? (
-          <>
-            <small>Kartu Member · {p.name}</small>
-            <h2>{s.name}</h2>
-            <div className="member-fields">
-              <div>
-                <small>Pelatih program</small>
-                <strong>
-                  {next?.coach ||
-                    reports[0]?.lesson.coach ||
-                    "Belum ditentukan"}
-                </strong>
-              </div>
-              <div>
-                <small>Mulai program</small>
-                <strong>{displayDate(p.start)}</strong>
-              </div>
-              <div>
-                <small>Berakhir</small>
-                <strong>
-                  {p.end ? displayDate(p.end) : "Tanpa batas tanggal"}
-                </strong>
-              </div>
-            </div>
-            <footer>
-              {p.credits - p.remaining} dari {p.credits} sesi digunakan{" "}
-              <b>{p.remaining} sesi tersisa</b>
-            </footer>
-          </>
-        ) : (
-          <>
-            {" "}
-            <small>Member ID</small>
-            <h2>{memberId}</h2>
-            <div className="member-fields">
-              <div>
-                <small>Nama pemegang</small>
-                <strong>{s.name}</strong>
-              </div>
-              <div>
-                <small>Program aktif</small>
-                <strong>
-                  {active.map((p) => p.name).join(", ") || "Belum ada"}
-                </strong>
-              </div>
-            </div>
-            <footer>
-              Kartu anggota Fun Swimming Course <b>Sejak {year}</b>
-            </footer>
-          </>
-        )}
-      </section>
-      <div className="dashboard-panels">
-        {!program && (
-          <div className="family-attendance">
-            <Panel title="Absensi Siswa" sub="Jadwal latihan berikutnya">
-              <div className="portal-list">
-                {displayed.length ? (
-                  displayed.map((b) => (
-                    <div key={b.id}>
-                      <strong>{b.lesson.groupName || b.lesson.program}</strong>
-                      <p>
-                        {displayDate(b.lesson.date)} · {b.lesson.time} WIB ·{" "}
-                        {b.lesson.duration} menit
-                      </p>
-                      <small>
-                        {b.lesson.coach} · {b.lesson.location}
-                      </small>
-                      {b.status === "present" ? (
-                        <span className="badge">Absensi tercatat</span>
-                      ) : b.canCheckIn ? (
-                        <Form
-                          label="Absen sesi ini"
-                          submit={async () => {
-                            await api(
-                              "bookings/" + b.id + "/check-in",
-                              "POST",
-                              { version: b.version },
-                            );
-                            setCheckedId(b.id);
-                            await saved(
-                              "Absensi tercatat. Satu sesi paket terpakai.",
-                            );
-                          }}
-                        />
-                      ) : (
-                        <small>Absensi belum tersedia</small>
-                      )}
-                    </div>
-                  ))
-                ) : (
-                  <p>Belum ada sesi terjadwal.</p>
-                )}
-              </div>
-            </Panel>
-            <Panel title="Riwayat Kehadiran">
-              <Table
-                rows={bks.filter((b) => b.status !== "scheduled")}
-                filters={[String(s.id), String(p?.id)]}
-                heads={["Tanggal", "Latihan", "Status"]}
-                empty="Belum ada kehadiran tercatat."
-              >
-                {(b) => (
-                  <tr key={b.id}>
-                    <td>{displayDate(b.lesson.date)}</td>
-                    <td>{b.lesson.program}</td>
-                    <td>{statuses[b.status]}</td>
-                  </tr>
-                )}
-              </Table>
-            </Panel>
-          </div>
-        )}
-        {program && (
-          <Panel title="Ringkasan Program">
+      <FilterViews
+        label="Beranda siswa"
+        views={[...views]}
+        value={view}
+        change={(v) => nav(routes[views.findIndex((name) => name === v)])}
+      />
+      {view === "Ringkasan" && (
+        <div className="dashboard-panels">
+          <Panel title="Jadwal dan kehadiran" sub={student.name}>
             <div className="portal-list">
-              {s.passes.length > 1 && (
+              {nextSession && (
+                <div>
+                  <strong>
+                    {nextSession.lesson.groupName || nextSession.lesson.program}
+                  </strong>
+                  <p>
+                    {displayDate(nextSession.lesson.date)} ·{" "}
+                    {nextSession.lesson.time} WIB ·{" "}
+                    {nextSession.lesson.duration} menit
+                  </p>
+                  <small>
+                    {nextSession.lesson.coach} · {nextSession.lesson.location}
+                  </small>
+                  {nextSession.canCheckIn ? (
+                    <Form
+                      label="Absen sesi ini"
+                      submit={async () => {
+                        await api(
+                          "bookings/" + nextSession.id + "/check-in",
+                          "POST",
+                          { version: nextSession.version },
+                        );
+                        await saved(
+                          "Absensi tercatat. Satu sesi paket terpakai.",
+                        );
+                      }}
+                    />
+                  ) : (
+                    <p>Absensi belum tersedia.</p>
+                  )}
+                </div>
+              )}
+              {attendedToday.map((b) => (
+                <div key={b.id}>
+                  <strong>{b.lesson.groupName || b.lesson.program}</strong>
+                  <p>
+                    {displayDate(b.lesson.date)} · {b.lesson.time} WIB
+                  </p>
+                  <span className="badge">Absensi tercatat</span>
+                </div>
+              ))}
+              {!nextSession && !attendedToday.length && (
+                <p>Belum ada sesi terjadwal.</p>
+              )}
+            </div>
+          </Panel>
+          <Panel title="Paket aktif">
+            <div className="portal-list">
+              {active.map((p) => (
+                <div key={p.id}>
+                  <strong>{p.name}</strong>
+                  <p>
+                    {p.remaining} sesi tersisa
+                    {p.end && " · Berakhir " + displayDate(p.end)}
+                  </p>
+                  {shortButton("Detail paket", () => {
+                    choose(p.id);
+                    nav("members");
+                  })}
+                </div>
+              ))}
+              {!active.length && <p>Belum ada paket aktif.</p>}
+            </div>
+          </Panel>
+        </div>
+      )}
+      {view === "Paket saya" && (
+        <Panel title={student.name} sub={"ID anggota · " + memberId}>
+          <div className="portal-list">
+            {student.passes.length > 1 && (
+              <Field label="Paket">
+                <select
+                  aria-label="Paket"
+                  value={pass?.id}
+                  onChange={(e) => choose(Number(e.target.value))}
+                >
+                  {student.passes.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · #{p.id}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {pass ? (
+              <>
+                <PackageDetails
+                  pass={pass}
+                  today={today}
+                  bookings={student.bookings}
+                />
+                <div>
+                  {shortButton("Lihat riwayat paket", () => {
+                    filterHistory(pass.id);
+                    nav("history");
+                  })}
+                </div>
+              </>
+            ) : (
+              <p>Belum ada paket untuk siswa ini.</p>
+            )}
+          </div>
+        </Panel>
+      )}
+      {view === "Riwayat & progres" && (
+        <>
+          <Panel title={"Riwayat kehadiran · " + student.name}>
+            {!!student.passes.length && (
+              <div className="portal-list">
                 <Field label="Paket">
                   <select
-                    value={p?.id}
-                    onChange={(e) => choose(+e.target.value)}
+                    aria-label="Paket"
+                    value={historyPass}
+                    onChange={(e) => filterHistory(Number(e.target.value))}
                   >
-                    {s.passes.map((x) => (
-                      <option value={x.id} key={x.id}>
-                        {x.name} · #{x.id}
+                    <option value={0}>Semua paket</option>
+                    {student.passes.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · #{p.id}
                       </option>
                     ))}
                   </select>
                 </Field>
-              )}
-              {p ? (
-                <>
-                  <strong>
-                    {p.name} · {passStatus(p)}
-                  </strong>
-                  <p>
-                    {displayDate(p.start)} –{" "}
-                    {p.end ? displayDate(p.end) : "Tanpa batas tanggal"}
-                  </p>
-                  <p>
-                    {p.remaining} sesi tersisa dari {p.credits}
-                  </p>
-                  <label>
-                    Pemakaian sesi · {usage}%
-                    <progress max={100} value={usage} />
-                  </label>
-                  {p.access === "active" && elapsed !== null && (
-                    <label>
-                      Masa aktif · {daysRemaining} hari tersisa
-                      <progress max={100} value={elapsed} />
-                    </label>
-                  )}
-                  {next && (
-                    <p>
-                      {next.coach} · {displayDate(next.date)} · {next.time} WIB
-                      · {next.location}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <p>Belum ada paket untuk siswa ini.</p>
-              )}
-            </div>
-          </Panel>
-        )}
-        <Panel
-          title={program ? "Riwayat dan Progres" : "Progres Renang"}
-          action={
-            <button className="secondary" onClick={() => window.print()}>
-              Ekspor progres PDF
-            </button>
-          }
-        >
-          <div className="portal-list">
-            {scoreRows.map((row) => (
-              <label key={row.label}>
-                {row.label} · {row.score}%
-                <progress max={100} value={row.score} />
-              </label>
-            ))}
-            {reports.find((b) => b.progress)?.progress && (
-              <p>{reports.find((b) => b.progress)!.progress}</p>
+              </div>
             )}
-            {!scoreRows.length && !reports.some((b) => b.progress) && (
-              <p>Belum ada evaluasi dari pelatih.</p>
-            )}
-          </div>
-        </Panel>
-        {!program && (
-          <Panel
-            title="Program Aktif"
-            action={shortButton("Detail program", onProgram)}
-          >
-            <div className="portal-list">
-              {active.length ? (
-                active.map((p) => (
-                  <div key={p.id}>
-                    <strong>{p.name}</strong>
-                    <p>
-                      {p.remaining} sesi tersisa
-                      {p.end ? " · Berakhir " + displayDate(p.end) : ""}
-                    </p>
-                  </div>
-                ))
-              ) : (
-                <p>Belum ada paket aktif.</p>
+            <Table
+              rows={bookings.filter((b) => b.status !== "scheduled")}
+              filters={[String(student.id), String(historyPass)]}
+              heads={["Tanggal", "Latihan", "Status"]}
+              empty="Belum ada kehadiran tercatat."
+            >
+              {(b) => (
+                <tr key={b.id}>
+                  <td>{displayDate(b.lesson.date)}</td>
+                  <td>{b.lesson.program}</td>
+                  <td>{statuses[b.status]}</td>
+                </tr>
               )}
-            </div>
+            </Table>
           </Panel>
+          <ProgressHistory student={student.name} bookings={bookings} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function PackageDetails({
+  pass,
+  today,
+  bookings,
+}: {
+  pass: FamilyPass;
+  today: string;
+  bookings: FamilyBooking[];
+}) {
+  const used = pass.credits - pass.remaining;
+  const usage = Math.round((100 * used) / pass.credits);
+  const daysRemaining = pass.end
+    ? Math.max(
+        0,
+        Math.floor((Date.parse(pass.end) - Date.parse(today)) / 86400000) + 1,
+      )
+    : null;
+  const duration = pass.end
+    ? Math.floor((Date.parse(pass.end) - Date.parse(pass.start)) / 86400000) + 1
+    : null;
+  const upcoming = bookings
+    .filter(
+      (b) =>
+        b.passId === pass.id &&
+        b.status === "scheduled" &&
+        endsAt(b) > Date.now(),
+    )
+    .sort((a, b) =>
+      (a.lesson.date + a.lesson.time).localeCompare(
+        b.lesson.date + b.lesson.time,
+      ),
+    )[0]?.lesson;
+  const coach =
+    upcoming?.coach ||
+    bookings.find((b) => b.passId === pass.id && b.reportedAt)?.lesson.coach;
+  return (
+    <>
+      <div>
+        <strong>
+          {pass.name} · {passStatus(pass)}
+        </strong>
+        <p>
+          {displayDate(pass.start)} –{" "}
+          {pass.end ? displayDate(pass.end) : "Tanpa batas tanggal"}
+        </p>
+        {coach && <p>Pelatih · {coach}</p>}
+        {upcoming && (
+          <p>
+            Sesi berikutnya · {displayDate(upcoming.date)} · {upcoming.time} WIB
+            · {upcoming.location}
+          </p>
         )}
       </div>
-      <Panel title="Report Setiap Pertemuan" sub={"Laporan latihan " + s.name}>
+      <label>
+        {pass.remaining} sesi tersisa dari {pass.credits}
+        <progress max={100} value={usage} />
+      </label>
+      {pass.access === "active" &&
+        daysRemaining !== null &&
+        duration !== null && (
+          <label>
+            Masa aktif · {daysRemaining} hari tersisa
+            <progress
+              max={duration}
+              value={Math.max(0, Math.min(duration, duration - daysRemaining))}
+            />
+          </label>
+        )}
+    </>
+  );
+}
+
+function ProgressHistory({
+  student,
+  bookings,
+}: {
+  student: string;
+  bookings: FamilyBooking[];
+}) {
+  const reports = bookings
+    .filter((b) => b.status === "present" && b.reportedAt)
+    .sort((a, b) =>
+      (b.lesson.date + b.lesson.time).localeCompare(
+        a.lesson.date + a.lesson.time,
+      ),
+    );
+  const scores = Object.entries(swimSkills).flatMap(([key, label]) => {
+    const skill = key as keyof typeof swimSkills;
+    const record = reports.find((b) => b.evaluation[skill] != null);
+    return record ? [{ label, score: record.evaluation[skill]! }] : [];
+  });
+  return (
+    <>
+      <Panel
+        title="Perkembangan renang"
+        action={
+          reports.length
+            ? shortButton("Ekspor progres PDF", () => window.print())
+            : undefined
+        }
+      >
         <div className="portal-list">
-          {reports.length ? (
-            reports.map((b) => (
-              <article key={b.id}>
-                <h3>
-                  {displayDate(b.lesson.date)} · {b.lesson.program}
-                </h3>
-                <small>
-                  {b.lesson.coach} · {b.lesson.time} WIB
-                </small>
+          {scores.map((row) => (
+            <label key={row.label}>
+              {row.label} · {row.score}%<progress max={100} value={row.score} />
+            </label>
+          ))}
+          {!scores.length && <p>Belum ada nilai keterampilan.</p>}
+        </div>
+      </Panel>
+      <Panel title="Laporan per pertemuan" sub={student}>
+        <div className="portal-list">
+          {reports.map((b) => (
+            <article key={b.id}>
+              <h3>
+                {displayDate(b.lesson.date)} · {b.lesson.program}
+              </h3>
+              <small>
+                {b.lesson.coach} · {b.lesson.time} WIB
+              </small>
+              <p>
+                <b>Latihan</b> ·{" "}
+                {b.evaluation.exercise || b.lesson.material || "—"}
+              </p>
+              {b.progress && (
                 <p>
-                  <b>Latihan</b> · {b.evaluation.exercise || b.lesson.material}
+                  <b>Hasil</b> · {b.progress}
                 </p>
-                {b.progress && (
-                  <p>
-                    <b>Hasil</b> · {b.progress}
-                  </p>
-                )}
-                {b.evaluation.next && (
-                  <p>
-                    <b>Target berikutnya</b> · {b.evaluation.next}
-                  </p>
-                )}
-              </article>
-            ))
-          ) : (
-            <p>Belum ada laporan pertemuan untuk {s.name}.</p>
+              )}
+              {b.evaluation.next && (
+                <p>
+                  <b>Target berikutnya</b> · {b.evaluation.next}
+                </p>
+              )}
+            </article>
+          ))}
+          {!reports.length && (
+            <p>Belum ada laporan pertemuan untuk {student}.</p>
           )}
         </div>
       </Panel>
-    </div>
+    </>
   );
 }

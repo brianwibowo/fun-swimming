@@ -23,17 +23,20 @@ type FormProps = {
   submit: (v: RecordValues) => Promise<void>;
   label?: string;
   disabled?: boolean;
+  feedback?: string;
 };
 export function Form({
   children,
   submit,
   label = "Simpan",
   disabled = false,
+  feedback,
 }: FormProps) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   return (
     <form
+      aria-busy={busy}
       onSubmit={async (e) => {
         e.preventDefault();
         if (busy) return;
@@ -58,6 +61,9 @@ export function Form({
         </p>
       )}
       <div className="form-foot">
+        {feedback !== undefined && (
+          <small className="form-feedback" role="status">{feedback}</small>
+        )}
         <button disabled={busy || disabled} className="primary">
           {busy ? "Menyimpan…" : label}
         </button>
@@ -200,15 +206,16 @@ export function Register({
         </select>
       </Field>
       {birth && age >= 0 && <small>Usia saat ini {age} tahun</small>}
-      {kind === "child" && (
+      <div hidden={kind !== "child"}>
         <Field label="Nama orang tua / wali">
           <input
             name="guardian"
             defaultValue={initial?.guardian ?? ""}
+            disabled={kind !== "child"}
             required
           />
         </Field>
-      )}
+      </div>
       <Field
         label={
           kind === "child" ? "WhatsApp orang tua / wali" : "Nomor WhatsApp"
@@ -222,41 +229,47 @@ export function Register({
           required
         />
       </Field>
-      {kind === "child" && (
+      <div hidden={kind !== "child"}>
         <Field label="Alamat">
           <textarea
             name="address"
             defaultValue={initial?.address ?? ""}
+            disabled={kind !== "child"}
             required
             rows={2}
           />
         </Field>
-      )}
-      <h3>Informasi dari {kind === "child" ? "wali" : "peserta"}</h3>
-      <p className="subtle">
-        Isian yang belum dijawab di WhatsApp bisa dikosongkan.
-      </p>
-      <section key={kind}>
-        {questions[kind].map((q) => (
-          <Field key={q.key} label={q.label}>
-            {q.choices ? (
-              <select name={q.key} defaultValue={initial?.answers[q.key] ?? ""}>
-                <option value="">Belum diisi</option>
-                {q.choices.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            ) : (
-              <textarea
-                defaultValue={initial?.answers[q.key] ?? ""}
-                name={q.key}
-                rows={2}
-                maxLength={1500}
-              />
-            )}
-          </Field>
+      </div>
+      <details className="intake-questions" open={!!initial}>
+        <summary>Pertanyaan tambahan (opsional)</summary>
+        {(["child", "adult"] as const).map((category) => (
+          <section hidden={category !== kind} key={category}>
+            {questions[category].map((q) => {
+              const value = initial?.kind === category ? initial.answers[q.key] ?? "" : "";
+              return (
+                <Field key={q.key} label={q.label}>
+                  {q.choices ? (
+                    <select name={q.key} defaultValue={value} disabled={category !== kind}>
+                      <option value="">Belum diisi</option>
+                      {q.choices.map((choice) => (
+                        <option key={choice}>{choice}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <textarea
+                      name={q.key}
+                      defaultValue={value}
+                      disabled={category !== kind}
+                      rows={2}
+                      maxLength={1500}
+                    />
+                  )}
+                </Field>
+              );
+            })}
+          </section>
         ))}
-      </section>
+      </details>
     </Form>
   );
 }
@@ -465,18 +478,33 @@ export function NewLesson({
   desk,
   saved,
   lesson,
+  forPass,
 }: {
   desk: Desk;
   saved: Saved;
   lesson?: Lesson;
+  forPass?: Pass;
 }) {
-  const plans = desk.plans.filter((p) => p.enabled);
-  const [plan, setPlan] = useState(plans[0]?.id);
+  const plans = desk.plans.filter(
+    (p) => p.enabled && (!forPass || p.program === forPass.program),
+  );
+  const [plan, setPlan] = useState(
+    (forPass && plans.find((p) => p.name === forPass.name)?.id) || plans[0]?.id,
+  );
+  const today = dayInJakarta();
+  const firstDate = forPass && forPass.start > today ? forPass.start : today;
   const p = plans.find((p) => p.id === plan);
   return (
     <Form
       label={lesson ? "Simpan jadwal" : "Buat pertemuan"}
       submit={async (v) => {
+        if (
+          forPass &&
+          Date.parse(v.date + "T" + v.time + ":00+07:00") +
+            Number(v.duration) * 60000 <=
+            Date.now()
+        )
+          throw new Error("Pilih waktu pertemuan yang masih akan berlangsung.");
         const l = await api<Lesson>(
           lesson ? "lessons/" + lesson.id : "lessons",
           lesson ? "PUT" : "POST",
@@ -548,7 +576,9 @@ export function NewLesson({
             type="date"
             name="date"
             required
-            defaultValue={lesson?.date ?? dayInJakarta()}
+            min={forPass ? firstDate : undefined}
+            max={forPass?.end ?? undefined}
+            defaultValue={lesson?.date ?? firstDate}
           />
         </Field>
         <Field label="Mulai (WIB)">
@@ -578,6 +608,113 @@ function canConfirm(b: Lesson["bookings"][number]) {
     Date.parse(b.confirmBy) > Date.now()
   );
 }
+function passMatchesLesson(p: Pass, l: Lesson) {
+  return (
+    p.program === l.program &&
+    p.access === "active" &&
+    p.remaining > 0 &&
+    p.start <= l.date &&
+    (!p.end || p.end >= l.date) &&
+    !l.bookings.some((b) => b.studentId === p.studentId)
+  );
+}
+function rosterSize(l: Lesson) {
+  return l.bookings.filter(
+    (b) => b.status !== "cancelled" && b.status !== "moved",
+  ).length;
+}
+
+export function ScheduleStudent({
+  desk,
+  pass,
+  reload,
+  booked,
+}: {
+  desk: Desk;
+  pass: Pass;
+  reload: () => Promise<void>;
+  booked: (lessonId: number) => Promise<void>;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [selected, choose] = useState<number>();
+  const choices = desk.lessons
+    .filter(
+      (l) =>
+        Date.parse(l.date + "T" + l.time + ":00+07:00") + l.duration * 60000 >
+          Date.now() &&
+        rosterSize(l) < l.capacity &&
+        passMatchesLesson(pass, l),
+    )
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  const canCreate = desk.plans.some(
+    (p) => p.enabled && p.program === pass.program,
+  );
+  const student = desk.students.find((s) => s.id === pass.studentId);
+  return (
+    <>
+      <p className="inset">
+        <b>{student?.name}</b> · {pass.name} · {pass.remaining} sesi tersisa
+      </p>
+      {creating ? (
+        <>
+          <button className="secondary" onClick={() => setCreating(false)}>
+            Kembali ke pilihan sesi
+          </button>
+          <NewLesson
+            desk={desk}
+            forPass={pass}
+            saved={async (_msg, id) => {
+              await reload();
+              choose(id);
+              setCreating(false);
+            }}
+          />
+        </>
+      ) : (
+        <>
+          {choices.length ? (
+            <Form
+              label="Tambahkan ke sesi"
+              submit={async (v) => {
+                const id = Number(v.lesson);
+                await api("lessons/" + id + "/bookings", "POST", {
+                  passId: pass.id,
+                });
+                await booked(id);
+              }}
+            >
+              <Field label="Sesi yang tersedia">
+                <select
+                  name="lesson"
+                  value={
+                    choices.some((l) => l.id === selected)
+                      ? selected
+                      : choices[0].id
+                  }
+                  onChange={(e) => choose(Number(e.target.value))}
+                >
+                  {choices.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {displayDate(l.date)} · {l.time} WIB ·{" "}
+                      {l.groupName || l.program} · {l.coach}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </Form>
+          ) : (
+            <p>Belum ada sesi tersedia dalam masa berlaku paket ini.</p>
+          )}
+          {canCreate && (
+            <button className="secondary" onClick={() => setCreating(true)}>
+              Buat pertemuan baru
+            </button>
+          )}
+        </>
+      )}
+    </>
+  );
+}
 export function Attendance({
   desk,
   lesson: l,
@@ -590,17 +727,8 @@ export function Attendance({
   openStudent?: (id: number) => void;
 }) {
   const [draft, setDraft] = useState<Record<number, Status>>({});
-  const match = (p: Pass) =>
-    p.program === l.program &&
-    p.access === "active" &&
-    p.remaining > 0 &&
-    p.start <= l.date &&
-    (!p.end || p.end >= l.date) &&
-    !l.bookings.some((b) => b.studentId === p.studentId);
-  const options = desk?.passes.filter(match) ?? [];
-  const occupied = l.bookings.filter(
-    (b) => !["cancelled", "moved"].includes(b.status),
-  ).length;
+  const options = desk?.passes.filter((p) => passMatchesLesson(p, l)) ?? [];
+  const occupied = rosterSize(l);
   return (
     <>
       <p className="subtle">

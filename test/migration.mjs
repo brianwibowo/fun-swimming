@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { PrismaClient } from "@prisma/client";
 
-test("Migrasi menyimpan isi reservasi lama, termasuk paket yang telah berganti nama", async () => {
+test("Migrasi menjaga reservasi lama dan akses multi-siswa dari akun wali", async () => {
   const stage = mkdtempSync(join(tmpdir(), "fsc-migration-"));
   const schema = "fsc_migration_" + randomUUID().replaceAll("-", "");
   const url = new URL(process.env.DATABASE_URL);
@@ -29,6 +29,25 @@ test("Migrasi menyimpan isi reservasi lama, termasuk paket yang telah berganti n
         recursive: true,
       });
     migrate(join(stage, "schema.prisma"));
+    const linked = [];
+    const contact = await db.contact.create({ data: { phone: "6280000012345" } });
+    for (const name of ["Adik", "Kakak"]) {
+      const child = await db.student.create({
+        select: { id: true },
+        data: {
+          name, kind: "child", contactId: contact.id, birthDate: "2018-01-10",
+          birthPlace: "Ungaran", answers: {},
+        },
+      });
+      linked.push({ studentId: child.id });
+    }
+    const parent = await db.adminAccount.create({
+      data: {
+        role: "guardian", name: "Wali lama", email: "orangtua@funswim.test",
+        passwordHash: "existing-hash", students: { create: linked },
+        sessions: { create: { digest: "a".repeat(64), expiresAt: new Date(Date.now() + 60000) } },
+      },
+    });
     const old = {
       name: "Nama uji",
       guardian: "Wali",
@@ -68,6 +87,19 @@ test("Migrasi menyimpan isi reservasi lama, termasuk paket yang telah berganti n
     );
     await db.$executeRaw`UPDATE "Invoice" SET reservation=reservation-'unmapped'`;
     migrate("prisma/schema.prisma");
+    const migrated = await db.adminAccount.findUniqueOrThrow({
+      where: { id: parent.id },
+      include: {
+        students: { orderBy: { studentId: "asc" }, select: { studentId: true } },
+        sessions: { select: { digest: true } },
+      },
+    });
+    assert.deepEqual(migrated, {
+      ...parent, role: "student", students: linked, sessions: [{ digest: "a".repeat(64) }],
+    });
+    await assert.rejects(db.adminAccount.update({
+      where: { id: parent.id }, data: { role: "guardian" },
+    }), /account_role/);
     execFileSync(
       "node_modules/.bin/prisma",
       [

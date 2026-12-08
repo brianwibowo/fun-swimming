@@ -73,6 +73,23 @@ textarea {
   justify-content: flex-end;
   margin-top: 1.2rem;
 }
+@media (max-width: 640px) {
+  form:has(> .intake-questions) > .form-foot {
+    position: sticky;
+    bottom: 0;
+    background: var(--card);
+    border-top: 1px solid var(--border);
+    padding-block: 0.5rem;
+  }
+}
+.form-foot:has(.form-feedback) {
+  align-items: center;
+  gap: 0.75rem;
+}
+.form-feedback {
+  color: var(--muted-foreground);
+  line-height: 1.35;
+}
 .switcher {
   display: flex;
   background: var(--background);
@@ -841,6 +858,26 @@ th {
 }
 .link:hover {
   text-decoration: underline;
+}
+.invoice-number {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.session-name {
+  max-inline-size: min(15rem, 50vw);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 850px) {
+  .invoice-number,
+  .session-name {
+    min-height: 40px;
+  }
+  aside .drawer-close {
+    display: flex;
+    margin-inline-start: auto;
+  }
 }
 .help-steps li {
   margin-bottom: 0.6rem;

@@ -1,4 +1,4 @@
-// Populate the local four-account preview. All writes commit together.
+// Populate the local preview. All writes commit together.
 import { hashPassword } from "../dist/api/password.js";
 import assert from "node:assert/strict";
 import { PrismaClient } from "@prisma/client";
@@ -89,7 +89,7 @@ async function populate(tx) {
   const accounts = await tx.adminAccount.findMany({
     where: {
       email: {
-        in: ["siswa@funswim.test", "wali@funswim.test", "pelatih@funswim.test"],
+        in: ["siswa@funswim.test", "pelatih@funswim.test"],
       },
     },
     include: { students: { include: { student: true } }, coach: true },
@@ -110,7 +110,6 @@ async function populate(tx) {
     for (const [role, email, name] of [
       ["coach", "pelatih@funswim.test", coach.name],
       ["student", "siswa@funswim.test", student.name],
-      ["guardian", "wali@funswim.test", "Wali Demo"],
     ]) {
       accounts.push(
         await tx.adminAccount.create({
@@ -133,7 +132,6 @@ async function populate(tx) {
     coach = role("coach")?.coach;
   assert(
     student?.name === "Siswa Demo" &&
-      role("guardian")?.students.some((s) => s.studentId === student.id) &&
       coach?.name === "Pelatih Demo",
     "Profil demo awal tidak ditemukan.",
   );
@@ -174,10 +172,6 @@ async function populate(tx) {
   await tx.adminAccount.update({
     where: { id: role("student").id },
     data: { name: "Alya Putri" },
-  });
-  await tx.adminAccount.update({
-    where: { id: role("guardian").id },
-    data: { name: "Wali Alya" },
   });
   const students = [],
     passes = [];
@@ -232,6 +226,9 @@ async function populate(tx) {
       ),
     );
   }
+  await tx.accountStudent.create({
+    data: { accountId: role("student").id, studentId: students[1].id },
+  });
   async function lesson({
     offset,
     time,
