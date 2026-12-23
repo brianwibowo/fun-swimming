@@ -120,11 +120,11 @@ export class UserManagementGuard implements CanActivate {
 }
 export function checkInstructor(
   req: AccountRequest,
-  instructor: { id: number; active: boolean },
+  instructor: { id: number; active: boolean } | null,
 ) {
   if (
     req.account.role === "coach" &&
-    (!instructor.active || req.account.coachId !== instructor.id)
+    (!instructor?.active || req.account.coachId !== instructor.id)
   )
     throw new ForbiddenException("Pertemuan ini di luar jadwal Anda.");
 }

@@ -123,11 +123,18 @@
 .admin-shell .topbar .mobile-toggle {
   display: none;
 }
-.admin-shell .notice-button {
+.notice-button {
   position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
   color: var(--muted-foreground);
 }
-.admin-shell .notice-button span {
+.notice-button span {
   position: absolute;
   top: -4px;
   right: -4px;
@@ -139,6 +146,25 @@
   font-size: 9px;
   line-height: 15px;
   font-weight: 750;
+}
+dialog:has(.reminder-center table), dialog:has(.member-add) {
+  width: min(92vw, 940px);
+}
+.reminder-center {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.reminder-entry {
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.reminder-entry:hover {
+  background: var(--soft-surface);
 }
 .admin-shell .top-actions {
   gap: 10px;
@@ -231,6 +257,12 @@
 }
 .admin-shell .stat strong {
   font-variant-numeric: tabular-nums;
+}
+.admin-shell .stats:has(.metric-amount) .stat {
+  container-type: inline-size;
+}
+.admin-shell .stats:has(.metric-amount) .stat strong {
+  font-size: clamp(13px, 12cqi, 21px);
 }
 .admin-shell .panel > .stats {
   margin: 0 var(--panel-pad) 14px;
@@ -464,6 +496,14 @@
   .admin-shell .filter-views button {
     min-height: 34px;
   }
+  .admin-shell .filter-views:has(> button:nth-child(4):last-child) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .admin-shell .stats:has(.metric-amount) .stat {
+    padding: 10px;
+  }
   .admin-shell .catalog-search {
     max-width: none;
     flex-basis: 100%;
@@ -488,9 +528,9 @@
     position: sticky;
     left: 0;
     z-index: 1;
-    max-width: 9rem;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    min-width: max-content;
+    white-space: nowrap;
+    overflow-wrap: normal;
     background: var(--card);
     box-shadow: inset -1px 0 var(--border);
     padding-inline: 10px;
@@ -498,11 +538,17 @@
   .admin-shell .table-scroll th:first-child:not([colspan]) {
     background: var(--soft-surface);
   }
-  .admin-shell .table-scroll td:first-child .student-cell {
-    min-width: 7rem;
+  .admin-shell .table-scroll td:first-child :is(.student-cell, .link:not(.invoice-number)) {
+    min-width: 9rem;
+    max-width: 48vw;
+    white-space: normal;
+    overflow-wrap: normal;
+    text-align: start;
   }
-  .admin-shell .table-scroll table:has(.invoice-number) :is(th, td):first-child:not([colspan]) {
-    max-width: none;
+  .admin-shell .table-scroll td:first-child .student-cell {
+    gap: 7px;
+  }
+  .admin-shell .table-scroll .student-cell small {
     white-space: nowrap;
   }
 }

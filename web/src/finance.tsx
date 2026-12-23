@@ -1,3 +1,4 @@
+import { PayrollSummary, Expenses } from "./payroll";
 import { TableFilters, options, FilterViews } from "./table-filters";
 import { exportCsv } from "./export";
 import { useState } from "react";
@@ -20,16 +21,21 @@ function status(i: Invoice) {
   if (i.due < dayInJakarta()) return "Jatuh tempo";
   return paid ? "Sebagian" : "Belum dibayar";
 }
+export { status as invoiceStatus };
 export function Finance({
   desk,
+  reload,
+  receive,
   open,
   create,
 }: {
   desk: Desk;
+  reload: () => Promise<void>;
+  receive: () => void;
   open: (id: number) => void;
   create: () => void;
 }) {
-  const [view, setView] = useState("Invoice");
+  const [view, setView] = useState("Pembayaran");
   const [filter, setFilter] = useState(""),
     [search, setSearch] = useState("");
   const monthlyReceipts = desk.invoices
@@ -38,6 +44,13 @@ export function Finance({
       (p) => !p.voidReason && p.date.startsWith(dayInJakarta().slice(0, 7)),
     );
   const revenue = monthlyReceipts.reduce((n, p) => n + p.amount, 0);
+  const month = dayInJakarta().slice(0, 7);
+  const outgoing = desk.payrolls
+    .filter((p) => p.expense?.date.startsWith(month))
+    .reduce((sum, p) => sum + p.amount, 0);
+  const pending = desk.payrolls
+    .filter((p) => !p.expense)
+    .reduce((sum, p) => sum + p.amount, 0);
   const rows = desk.invoices
     .map((i) => {
       const p = desk.passes.find((p) => p.id === i.passId);
@@ -58,11 +71,13 @@ export function Finance({
     <>
       <FilterViews
         label="Tampilan keuangan"
-        views={["Invoice", "Ringkasan pendapatan"]}
+        views={["Pembayaran", "Rekap penggajian", "Pengeluaran", "Ringkasan"]}
         value={view}
         change={setView}
       />
-      {view === "Ringkasan pendapatan" ? (
+      {view === "Rekap penggajian" ? (
+        <PayrollSummary desk={desk} reload={reload} />
+      ) : view === "Ringkasan" || view === "Pengeluaran" ? (
         <>
           <Metrics
             items={[
@@ -72,54 +87,39 @@ export function Finance({
                 icon: Banknote,
               },
               {
-                name: "Pembayaran tercatat",
-                value: monthlyReceipts.length,
+                name: "Pengeluaran bulan ini",
+                value: rupiah(outgoing),
                 icon: FileText,
               },
               {
-                name: "Menunggu pembayaran",
-                value: desk.invoices.filter(
-                  (i) => !i.cancelled && received(i) < i.amount,
-                ).length,
+                name: "Saldo bersih bulan ini",
+                value: rupiah(revenue - outgoing),
                 icon: Wallet,
               },
               {
-                name: desk.demoPreview
-                  ? "Estimasi biaya pelatih (demo)"
-                  : "Estimasi biaya pelatih",
-                value: desk.demoPreview ? rupiah(2100000) : "Belum diisi",
+                name: "Honor belum dibayar",
+                value: rupiah(pending),
                 icon: CalendarClock,
               },
             ]}
           />
-          <div className="dashboard-panels">
+          {view === "Pengeluaran" ? (
+            <Expenses desk={desk} />
+          ) : (
             <Revenue desk={desk} />
-            <Panel title="Data yang perlu disiapkan">
-              <div className="portal-list">
-                <div>
-                  <strong>Tarif setiap layanan</strong>
-                  <p>
-                    Harga paket, trial, dan tarif satuan ada di Katalog Layanan.
-                  </p>
-                </div>
-                <div>
-                  <strong>Riwayat pembayaran</strong>
-                  <p>
-                    Pembayaran dan koreksi tercatat di masing-masing invoice.
-                  </p>
-                </div>
-                <div>
-                  <strong>Tarif pelatih</strong>
-                  <p>Estimasi biaya memerlukan tarif per sesi atau per jam.</p>
-                </div>
-              </div>
-            </Panel>
-          </div>
+          )}
         </>
       ) : (
         <Panel
-          title="Daftar invoice"
-          action={shortButton("Buat invoice", create)}
+          title="Tagihan dan pembayaran"
+          action={
+            <div className="head-actions">
+              {shortButton("Buat invoice", create)}
+              <button className="primary" onClick={receive}>
+                Tambah transaksi
+              </button>
+            </div>
+          }
         >
           <Metrics
             items={[
@@ -222,7 +222,10 @@ export function Finance({
             {({ i, pass, name }) => (
               <tr key={i.id}>
                 <td>
-                  <button className="link invoice-number" onClick={() => open(i.id)}>
+                  <button
+                    className="link invoice-number"
+                    onClick={() => open(i.id)}
+                  >
                     {invoiceNumber(i)}
                   </button>
                 </td>
@@ -459,14 +462,14 @@ export function InvoiceDetail({
       </article>
       <div className="toolbar no-print">
         {shortButton("Cetak invoice", () => window.print())}
-        {(r?.phone || student?.contact.phone) && (
+        {(r?.phone || student?.contact?.phone) && (
           <a
             className="secondary"
             target="_blank"
             rel="noreferrer"
             href={
               "https://wa.me/" +
-              (r?.phone ?? student?.contact.phone) +
+              (r?.phone ?? student?.contact?.phone) +
               "?text=" +
               encodeURIComponent(
                 "Invoice " +

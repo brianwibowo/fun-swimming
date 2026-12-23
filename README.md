@@ -1,6 +1,6 @@
 # Fun Swimming Course — ERP admin
 
-Aplikasi internal untuk input WhatsApp, pendaftaran anak atau dewasa/lansia, penerbitan paket, jadwal latihan, absensi, laporan perkembangan, invoice, dan penerimaan pembayaran. UI menggunakan React dan Vite dengan token tema MIT dari Shadcn Admin. NestJS melayani REST API, Prisma menyimpan data di PostgreSQL. Pengguna masuk dengan email dan kata sandi. Dashboard mengikuti peran yang ditetapkan admin. Sesi cookie berlaku 12 jam.
+Aplikasi internal untuk input WhatsApp, pendaftaran anak atau dewasa/lansia, penerbitan paket, jadwal latihan, absensi, laporan perkembangan, penerimaan pembayaran, dan pengeluaran honor pelatih. UI menggunakan React dan Vite dengan token tema MIT dari Shadcn Admin. NestJS melayani REST API, Prisma menyimpan data di PostgreSQL. Pengguna masuk dengan email dan kata sandi. Dashboard mengikuti peran yang ditetapkan admin. Sesi cookie berlaku 12 jam.
 
 ## Akses admin
 
@@ -20,11 +20,20 @@ Pelatih mengisi absensi dan evaluasi pada sesi yang ditugaskan kepadanya. Akun *
 4. Setelah latihan dimulai, pilih status per murid lalu simpan. Seluruh daftar yang diubah dalam sekali simpan diproses dalam satu transaksi. Riwayat pertemuan di profil murid mencatat waktu koreksi, perubahan status, dan saldo setelah setiap perubahan.
 5. Untuk memindahkan jadwal, buka pertemuan asal, pilih **Pindahkan peserta ke pertemuan lain**, lalu simpan. Sistem mengembalikan sesi yang telah terpakai dan mendaftarkan peserta ke jadwal pengganti dalam satu transaksi. Pertemuan pengganti harus masuk dalam masa berlaku paket. Tambahkan paket baru di profil untuk perpanjangan.
 
-6. Dari pertemuan yang sama, buka **Laporan latihan** untuk mencatat materi, hasil, target dan keterampilan murid yang hadir. Laporan dapat dilengkapi setelah absensi disimpan. Riwayat perkembangan dapat dilihat dan dicetak dari profil murid.
-7. Di **Keuangan**, buka nomor invoice untuk mencatat cicilan atau pelunasan. Koreksi penerimaan membutuhkan alasan dan menyimpan riwayat. Invoice yang dibatalkan dapat diganti untuk paket yang sama. Paket lama tanpa invoice bisa ditagihkan manual.
+6. Di kalender atau daftar sesi, buka pertemuan lalu pilih **Laporan latihan**. Pilih nama murid yang hadir, cek riwayat, isi **Exercise** dan **Result**, lalu pilih **Simpan & publikasikan**. Draf tiap murid tetap ada selama pertemuan terbuka. Keluarga hanya melihat hasil yang sudah terbit untuk anak yang tertaut.
+7. Di **Keuangan → Pembayaran**, buka nomor invoice untuk mencatat cicilan atau pelunasan. Koreksi penerimaan membutuhkan alasan dan menyimpan riwayat. Invoice yang dibatalkan dapat diganti untuk paket yang sama. Paket lama tanpa invoice bisa ditagihkan manual.
 8. Di **Katalog Layanan**, booking untuk peserta baru atau murid terdaftar membuat invoice. Untuk peserta baru, daftarkan murid lalu tautkan invoice ke profilnya untuk mengaktifkan paket.
 9. Di **Jadwal & Sesi**, gunakan **Rekap kehadiran** atau **Perkembangan murid** untuk menelusuri riwayat lintas pertemuan. Di portal Siswa, pilih **Riwayat & progres** untuk membuka perkembangan anak yang dipilih.
 10. Di **Data Pelatih**, isi profil dan lisensi sebelum penugasan. Pelatih nonaktif tetap tercantum di riwayat.
+
+## Panduan revisi FSC v1.5
+
+- Di **Data Murid → Import Data**, unduh template atau pilih CSV/XLSX hingga 8 MB dan 500 baris. Hanya **Nama Murid** yang wajib. Tinjau pratinjau sebelum menyimpan. Nama yang sama setelah huruf besar-kecil dan spasi diseragamkan perlu persetujuan admin. Impor membuat profil baru tanpa menimpa data lama. Kelas dan keanggotaan dari file menjadi catatan profil. Paket, jadwal, tagihan, dan akun tetap dibuat terpisah.
+- Di **Jadwal & Sesi → Grup latihan**, atur anggota, kategori, pelatih dan **Lokasi / lapangan**. Saat menjadwalkan pertemuan, pilih grup lalu paket yang sesuai untuk tiap peserta. Mengubah anggota grup tidak mengubah peserta pada sesi yang sudah dibuat. Migrasi mengambil anggota awal dari pertemuan terakhir setiap grup. Periksa kembali daftar tersebut sebelum membuat sesi baru.
+- Jadwal bisa disimpan dengan pelatih **Belum ditentukan** atau nama manual. Hanya pelatih yang dipilih dari daftar resmi yang mendapat akses ke sesi, bisa dicatat kehadirannya sebagai pelatih, dan masuk rekap honor.
+- **Pusat pengingat** di ikon lonceng menampilkan jadwal dan laporan baru untuk akun Siswa yang sesuai. Setiap menit sistem memeriksa sesi yang telah selesai dalam WIB. Pelatih terdaftar mendapat pengingat untuk tiap murid yang hadir dan belum punya laporan. Setelah publikasi, pengingat mengisi laporan hilang. Admin dapat memantau penerima dan status baca. Pengingat ini hanya di aplikasi.
+- **Keuangan** menyatukan pembayaran dan riwayat invoice. Di **Rekap penggajian → Tambah honor**, pilih pelatih dan periode. Jumlah sesi dan menit berasal dari kehadiran pelatih. Admin mengisi nominal total sesuai kesepakatan. **Tandai dibayar** mencatat satu pengeluaran pada tanggal pembayaran. Rekap untuk pelatih dan rentang tanggal yang sama tidak bisa dibuat dua kali.
+- Di **Katalog Layanan**, admin dapat mengunggah, mengganti, atau menghapus gambar per jenis layanan. Foto JPG, PNG, atau WebP hingga 5 MB dan 25 megapiksel disimpan sebagai WebP di PostgreSQL. Katalog dan formulir booking memakai gambar yang sama. Pelatih dan siswa hanya dapat melihatnya.
 
 ## Aturan awal untuk konfirmasi klien
 
@@ -58,7 +67,7 @@ Untuk mengulang uji kegunaan lintas akun dari pendaftaran sampai laporan dibaca 
 
 Untuk menyiapkan demo baru, jalankan `npm run demo:seed` setelah build dan migrasi. Seed lokal membuat akun `pelatih@funswim.test` dan `siswa@funswim.test` dengan sandi `secret123`. Pada instalasi demo baru, tetapkan `ADMIN_EMAIL=admin@funswim.test` dan `ADMIN_PASSWORD=secret123` sebelum startup pertama untuk login admin yang sama. Seed dapat dijalankan ulang.
 
-Check-in tersedia selama sesi berlangsung. Untuk demo lokal, `FSC_DEMO_PREVIEW=true` di file `.env` juga membuka check-in jadwal mendatang pada paket aktif. Opsi ini diabaikan pada mode produksi. Pilihan kanal pengingat tersimpan. Pengiriman WhatsApp dan email masih simulasi.
+Check-in tersedia selama sesi berlangsung. Untuk demo lokal, `FSC_DEMO_PREVIEW=true` di file `.env` juga membuka check-in jadwal mendatang pada paket aktif. Opsi ini diabaikan pada mode produksi. Pengingat sesi dan laporan memakai notifikasi di aplikasi. Pengiriman melalui WhatsApp dan email belum diaktifkan.
 
 Setiap reservasi memiliki satu identitas di database dan menyimpan rincian transaksi saat pemesanan. Nilai evaluasi terkait ke satu kehadiran. PostgreSQL membatasi skor pada 0–100 dan mengharuskan paket di baris kehadiran menjadi milik siswa yang sama. Jawaban formulir kesehatan tetap berupa dokumen per pendaftaran karena pertanyaannya berbeda untuk anak dan dewasa.
 

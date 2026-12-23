@@ -60,7 +60,7 @@ export const pages = {
     name: "Keuangan",
     icon: WalletCards,
     description:
-      "Kelola invoice, penerimaan pembayaran, dan sisa tagihan murid.",
+      "Kelola pembayaran, pengeluaran, dan honor pelatih.",
   },
   members: {
     name: "Keanggotaan",
@@ -77,6 +77,7 @@ export const pages = {
 export const sessionTabs = [
   { route: "lessons", label: "Kalender" },
   { route: "lessons/list", label: "Daftar pertemuan" },
+  { route: "lessons/groups", label: "Grup latihan" },
   { route: "attendance", label: "Rekap kehadiran" },
   { route: "reports", label: "Perkembangan murid" },
 ] as const;
@@ -140,7 +141,7 @@ export function Panel({
   );
 }
 export function StatusBadge({ label }: { label: string }) {
-  const tone = ["Aktif", "Hadir", "Lunas", "Selesai"].includes(label)
+  const tone = ["Aktif", "Hadir", "Lunas", "Selesai", "Dibayar", "Dibaca"].includes(label)
     ? "good"
     : ["Kedaluwarsa", "Alpa", "Jatuh tempo"].includes(label)
       ? "danger"
@@ -235,7 +236,9 @@ export function Metrics({
                 />
               )}
             </span>
-            <strong>{value}</strong>
+            <strong className={typeof value === "string" && value.includes("Rp") ? "metric-amount" : undefined}>
+              {value}
+            </strong>
           </>
         );
         return go ? (
@@ -288,6 +291,9 @@ export function StudentsTable({
           l.bookings.some((b) => b.studentId === s.id),
         );
         const booking = lesson?.bookings.find((b) => b.studentId === s.id);
+        const currentGroups = desk.swimGroups.filter((g) =>
+          g.members.some((m) => m.studentId === s.id),
+        );
         const passes = desk.passes.filter((p) => p.studentId === s.id);
         const p = passes.find((p) => active(p, dayInJakarta())) ?? passes[0];
         return (
@@ -311,18 +317,26 @@ export function StudentsTable({
               </button>
             </td>
             <td>
-              {lesson?.program ?? p?.program ?? "—"}
-              <small>{lesson?.groupName}</small>
+              {currentGroups.length ? currentGroups.map((g) => (
+                <div key={g.id}>{g.program}<small>{g.name}</small></div>
+              )) : (
+                <>
+                  {lesson?.program ?? p?.program ?? s.importInfo?.program ?? "—"}
+                  <small>{s.importInfo?.groupName}</small>
+                </>
+              )}
             </td>
-            <td>{lesson ? displayDate(lesson.date) : "—"}</td>
-            <td>{lesson?.coach ?? "—"}</td>
+            <td>{lesson ? displayDate(lesson.date) : s.importInfo?.trainingDay || "—"}</td>
+            <td>{lesson ? lesson.coach : s.importInfo?.coach || "—"}</td>
             <td>{booking ? statuses[booking.status] : "—"}</td>
             <td>
               <StatusBadge
                 label={
                   p
                     ? passStatus(p, dayInJakarta(), desk.settings.reminderDays)
-                    : "Belum ada paket"
+                    : s.importInfo?.membership
+                      ? s.importInfo.membership + " (impor)"
+                      : "Belum ada paket"
                 }
               />
             </td>
@@ -691,7 +705,7 @@ export function AttendancePage({
     [kind, setKind] = useState("Murid"),
     [date, setDate] = useState("");
   const rows = desk.lessons
-    .filter((l) => !date || l.date === date)
+    .filter((l) => (kind !== "Pelatih" || l.coachId != null) && (!date || l.date === date))
     .flatMap((l) =>
       kind === "Pelatih"
         ? [

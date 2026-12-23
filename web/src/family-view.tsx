@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   dayInJakarta,
   statuses,
@@ -79,11 +79,13 @@ const routes = ["dashboard", "members", "history"];
 
 export function FamilyView({
   student,
+  selectedBooking,
   view,
   nav,
   saved,
 }: {
   student: FamilyStudent;
+  selectedBooking?: number;
   view: (typeof views)[number];
   nav: (route: string) => void;
   saved: (msg: string) => Promise<void>;
@@ -91,6 +93,9 @@ export function FamilyView({
   const today = dayInJakarta();
   const [chosen, choose] = useState(0);
   const [historyPass, filterHistory] = useState(0);
+  useEffect(() => {
+    if (selectedBooking) filterHistory(0);
+  }, [selectedBooking]);
   const active = student.passes.filter((p) => current(p, today));
   const pass =
     student.passes.find((p) => p.id === chosen) ||
@@ -103,7 +108,10 @@ export function FamilyView({
         b.lesson.date + b.lesson.time,
       ),
     );
-  const nextSession = agenda.find((b) => b.canCheckIn) || agenda[0];
+  const nextSession =
+    agenda.find((b) => b.id === selectedBooking) ||
+    agenda.find((b) => b.canCheckIn) ||
+    agenda[0];
   const attendedToday = student.bookings.filter(
     (b) =>
       b.status === "present" &&
@@ -240,7 +248,10 @@ export function FamilyView({
                   <select
                     aria-label="Paket"
                     value={historyPass}
-                    onChange={(e) => filterHistory(Number(e.target.value))}
+                    onChange={(e) => {
+                      filterHistory(Number(e.target.value));
+                      if (selectedBooking) nav("history");
+                    }}
                   >
                     <option value={0}>Semua paket</option>
                     {student.passes.map((p) => (
@@ -267,7 +278,11 @@ export function FamilyView({
               )}
             </Table>
           </Panel>
-          <ProgressHistory student={student.name} bookings={bookings} />
+          <ProgressHistory
+            student={student.name}
+            bookings={bookings}
+            selectedBooking={selectedBooking}
+          />
         </>
       )}
     </div>
@@ -349,10 +364,15 @@ function PackageDetails({
 function ProgressHistory({
   student,
   bookings,
+  selectedBooking,
 }: {
   student: string;
   bookings: FamilyBooking[];
+  selectedBooking?: number;
 }) {
+  const scrollToReport = useCallback((entry: HTMLElement | null) => {
+    entry?.scrollIntoView({ block: "center" });
+  }, []);
   const reports = bookings
     .filter((b) => b.status === "present" && b.reportedAt)
     .sort((a, b) =>
@@ -387,12 +407,16 @@ function ProgressHistory({
       <Panel title="Laporan per pertemuan" sub={student}>
         <div className="portal-list">
           {reports.map((b) => (
-            <article key={b.id}>
+            <article
+              key={b.id}
+              ref={b.id === selectedBooking ? scrollToReport : undefined}
+              className={b.id === selectedBooking ? "inset" : undefined}
+            >
               <h3>
                 {displayDate(b.lesson.date)} · {b.lesson.program}
               </h3>
               <small>
-                {b.lesson.coach} · {b.lesson.time} WIB
+                {b.lesson.coach} · {b.lesson.time} WIB · {b.lesson.location}
               </small>
               <p>
                 <b>Latihan</b> ·{" "}

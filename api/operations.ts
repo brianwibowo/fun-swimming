@@ -9,7 +9,9 @@ import {
   BadRequestException,
   Body,
   ConflictException,
+  ForbiddenException,
   Controller,
+  Get,
   Param,
   ParseIntPipe,
   Post,
@@ -88,9 +90,14 @@ export class OperationsController {
     @Param("id", ParseIntPipe) id: number,
     @Body() body: unknown,
   ) {
-    return this.db.coach.update({
-      where: { id },
-      data: coachFields.parse(body),
+    const data = coachFields.parse(body);
+    return this.db.$transaction(async (tx) => {
+      const coach = await tx.coach.update({ where: { id }, data });
+      await tx.lesson.updateMany({
+        where: { coachId: id, reportVersion: 0 },
+        data: { coach: coach.name },
+      });
+      return coach;
     });
   }
   @UseGuards(UserManagementGuard) @Put("settings") settings(
@@ -106,6 +113,65 @@ export class OperationsController {
       .parse(body);
     return this.db.clubSettings.update({ where: { id: 1 }, data });
   }
+  @CoachAction()
+  @Get("bookings/:id/progress-history")
+  async history(
+    @Req() req: AccountRequest,
+    @Param("id", ParseIntPipe) id: number,
+  ) {
+    const { lesson, studentId, status } =
+      await this.db.booking.findUniqueOrThrow({
+        where: { id },
+        select: {
+          studentId: true,
+          status: true,
+          lesson: {
+            select: {
+              date: true,
+              time: true,
+              instructor: { select: { id: true, active: true } },
+            },
+          },
+        },
+      });
+    checkInstructor(req, lesson.instructor);
+    if (req.account.role === "coach" && ["moved", "cancelled"].includes(status))
+      throw new ForbiddenException(
+        "Murid sudah tidak terdaftar pada sesi ini.",
+      );
+    const history = await this.db.booking.findMany({
+      where: {
+        studentId,
+        status: "present",
+        reportedAt: { not: null },
+        lesson: {
+          OR: [
+            { date: { lt: lesson.date } },
+            { date: lesson.date, time: { lt: lesson.time } },
+          ],
+        },
+      },
+      select: {
+        id: true,
+        progress: true,
+        evaluation: { select: { exercise: true } },
+        lesson: { select: { date: true, coach: true, material: true } },
+      },
+      orderBy: [
+        { lesson: { date: "desc" } },
+        { lesson: { time: "desc" } },
+        { id: "desc" },
+      ],
+    });
+    return history.map((b) => ({
+      id: b.id,
+      date: b.lesson.date,
+      coach: b.lesson.coach,
+      exercise: b.evaluation?.exercise || b.lesson.material,
+      result: b.progress,
+    }));
+  }
+
   @CoachAction() @Put("lessons/:id/report") report(
     @Req() req: AccountRequest,
     @Param("id", ParseIntPipe) lessonId: number,
@@ -147,13 +213,17 @@ export class OperationsController {
             );
           await recordAttendance(tx, b, e.attendance.status);
         }
-        if (
-          (e.attendance?.status ?? b.status) !== "present" &&
-          (e.text || e.evaluation)
-        )
+        const present = (e.attendance?.status ?? b.status) === "present";
+        if (!present && (e.text || e.evaluation))
           throw new BadRequestException(
             "Evaluasi hanya dapat diisi untuk murid yang hadir.",
           );
+        // Older reports used one exercise (material) for the whole session.
+        const exercise = e.evaluation?.exercise ?? data.material;
+        const publish = present && !!e.text && !!exercise;
+        if (present && !publish && (e.text || e.evaluation || !e.attendance))
+          throw new BadRequestException("Lengkapi Exercise dan Result.");
+        if (present && !publish) continue;
         if (e.evaluation) {
           const scores = {
             exercise: null,
@@ -175,7 +245,8 @@ export class OperationsController {
           where: { id: e.bookingId },
           data: {
             progress: e.text,
-            reportedAt: new Date(),
+            reportedAt: publish ? new Date() : null,
+            createdBy: publish ? (b.createdBy ?? req.account.id) : null,
           },
         });
       }

@@ -1,0 +1,66 @@
+dialog:has(.student-import) {
+  width: min(94vw, 940px);
+}
+.student-import {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: 13px;
+}
+.student-import .import-files,
+.student-import .import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.student-import .import-files {
+  border: 1px dashed var(--control-border);
+  border-radius: 10px;
+  background: var(--soft-surface);
+  padding: 14px;
+}
+.student-import .import-files .field {
+  flex: 1 1 340px;
+  min-width: 0;
+  margin: 0;
+}
+.student-import p,
+.student-import small {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.student-import .table-scroll {
+  max-height: 42dvh;
+}
+.student-import .table-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.student-import .table-scroll tr :is(th, td):first-child {
+  min-width: 140px;
+  max-width: 240px;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.student-import .import-check {
+  min-width: 150px;
+  max-width: 250px;
+  white-space: normal;
+}
+.student-import .import-check label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 32px;
+  cursor: pointer;
+}
+.student-import .import-actions {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  background: var(--card);
+  padding: 8px 0;
+  z-index: 2;
+}

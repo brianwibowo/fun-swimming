@@ -1,3 +1,4 @@
+import { AssignmentFields, assignmentValues } from "./swim-groups";
 import React, { useState } from "react";
 import {
   dayInJakarta,
@@ -62,7 +63,9 @@ export function Form({
       )}
       <div className="form-foot">
         {feedback !== undefined && (
-          <small className="form-feedback" role="status">{feedback}</small>
+          <small className="form-feedback" role="status">
+            {feedback}
+          </small>
         )}
         <button disabled={busy || disabled} className="primary">
           {busy ? "Menyimpan…" : label}
@@ -224,7 +227,7 @@ export function Register({
         <input
           type="tel"
           name="phone"
-          defaultValue={initial?.contact.phone ?? ""}
+          defaultValue={initial?.contact?.phone ?? ""}
           placeholder="08…"
           required
         />
@@ -245,11 +248,18 @@ export function Register({
         {(["child", "adult"] as const).map((category) => (
           <section hidden={category !== kind} key={category}>
             {questions[category].map((q) => {
-              const value = initial?.kind === category ? initial.answers[q.key] ?? "" : "";
+              const value =
+                initial?.kind === category
+                  ? (initial.answers[q.key] ?? "")
+                  : "";
               return (
                 <Field key={q.key} label={q.label}>
                   {q.choices ? (
-                    <select name={q.key} defaultValue={value} disabled={category !== kind}>
+                    <select
+                      name={q.key}
+                      defaultValue={value}
+                      disabled={category !== kind}
+                    >
                       <option value="">Belum diisi</option>
                       {q.choices.map((choice) => (
                         <option key={choice}>{choice}</option>
@@ -494,6 +504,14 @@ export function NewLesson({
   const today = dayInJakarta();
   const firstDate = forPass && forPass.start > today ? forPass.start : today;
   const p = plans.find((p) => p.id === plan);
+  const [groupId, setGroup] = useState(lesson?.groupId ?? 0);
+  const [date, setDate] = useState(lesson?.date ?? firstDate);
+  const groups = desk.swimGroups.filter(
+    (g) => g.program === (lesson?.program ?? p?.program),
+  );
+  const group = groups.find((g) => g.id === groupId);
+  const useDefaults = group && group.id !== lesson?.groupId;
+  const roster = group && !lesson && !forPass ? group.members : [];
   return (
     <Form
       label={lesson ? "Simpan jadwal" : "Buat pertemuan"}
@@ -510,11 +528,16 @@ export function NewLesson({
           lesson ? "PUT" : "POST",
           {
             ...(!lesson ? { planId: Number(v.plan) } : {}),
-            coach: v.coach,
+            ...assignmentValues(v),
+            groupId: group?.id ?? null,
+            groupVersion: group?.version,
+            memberPassIds: roster
+              .map((m) => Number(v["member-" + m.studentId]))
+              .filter(Boolean),
             date: v.date,
             time: v.time,
             duration: +v.duration,
-            groupName: v.groupName,
+            groupName: group?.name ?? v.groupName,
             location: v.location,
           },
         );
@@ -531,7 +554,10 @@ export function NewLesson({
             name="plan"
             required
             value={plan}
-            onChange={(e) => setPlan(+e.target.value)}
+            onChange={(e) => {
+              setPlan(+e.target.value);
+              setGroup(0);
+            }}
           >
             {plans.map((p) => (
               <option key={p.id} value={p.id}>
@@ -541,35 +567,44 @@ export function NewLesson({
           </select>
         </Field>
       )}
-      <Field label="Kelompok (opsional)">
-        <input
-          name="groupName"
-          defaultValue={lesson?.groupName}
-          placeholder="Contoh: Grup Anak A"
-        />
-      </Field>
-      <Field label="Nama pelatih">
-        <input
-          name="coach"
-          required
-          list="coaches"
-          defaultValue={lesson?.coach}
-        />
-        <datalist id="coaches">
-          {desk.coaches
-            .filter((c) => c.active)
-            .map((c) => (
-              <option key={c.id}>{c.name}</option>
+      {groups.length > 0 && (
+        <Field label="Grup terdaftar">
+          <select
+            value={group?.id ?? 0}
+            onChange={(e) => setGroup(Number(e.target.value))}
+          >
+            <option value="0">Tanpa grup / buat grup baru</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name} · {g.members.length} murid
+              </option>
             ))}
-        </datalist>
-      </Field>
-      <Field label="Lokasi">
-        <input
-          name="location"
-          required
-          defaultValue={lesson?.location ?? desk.settings.location}
-        />
-      </Field>
+          </select>
+        </Field>
+      )}
+      {!group && (
+        <Field label="Kelompok (opsional)">
+          <input
+            name="groupName"
+            defaultValue={!lesson?.groupId ? lesson?.groupName : ""}
+            maxLength={180}
+            placeholder="Contoh: Grup Anak A"
+          />
+        </Field>
+      )}
+      <AssignmentFields
+        key={groupId}
+        desk={desk}
+        coachId={useDefaults ? group.coachId : lesson?.coachId}
+        manualCoach={
+          useDefaults
+            ? group.manualCoach
+            : !lesson?.coachId && lesson?.coach !== "Belum ditentukan"
+              ? lesson?.coach
+              : null
+        }
+        location={useDefaults ? group.location : lesson?.location}
+      />
       <div className="pair">
         <Field label="Tanggal">
           <input
@@ -578,7 +613,8 @@ export function NewLesson({
             required
             min={forPass ? firstDate : undefined}
             max={forPass?.end ?? undefined}
-            defaultValue={lesson?.date ?? firstDate}
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
           />
         </Field>
         <Field label="Mulai (WIB)">
@@ -596,6 +632,45 @@ export function NewLesson({
           defaultValue={lesson?.duration ?? p?.duration ?? 60}
         />
       </Field>
+      {roster.length > 0 && (
+        <div className="schedule-members" key={groupId + date}>
+          <h3>Peserta dari grup</h3>
+          <p className="subtle">
+            Pilih paket untuk memasukkan anggota ke sesi ini. Saldo terpotong
+            saat hadir.
+          </p>
+          {roster.map(({ studentId }) => {
+            const passes = desk.passes.filter(
+              (pass) =>
+                pass.studentId === studentId &&
+                pass.access === "active" &&
+                pass.remaining > 0 &&
+                pass.start <= date &&
+                (!pass.end || date <= pass.end) &&
+                pass.program === p?.program,
+            );
+            return (
+              <Field
+                key={studentId}
+                label={desk.students.find((s) => s.id === studentId)!.name}
+              >
+                <select name={"member-" + studentId} disabled={!passes.length}>
+                  <option value="">
+                    {passes.length
+                      ? "Lewati sesi ini"
+                      : "Tidak ada paket yang sesuai"}
+                  </option>
+                  {passes.map((pass) => (
+                    <option key={pass.id} value={pass.id}>
+                      {pass.name} #{pass.id} · sisa {pass.remaining}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            );
+          })}
+        </div>
+      )}
     </Form>
   );
 }
@@ -732,7 +807,7 @@ export function Attendance({
   return (
     <>
       <p className="subtle">
-        {displayDate(l.date)} · {l.time} WIB · {l.coach}
+        {displayDate(l.date)} · {l.time} WIB · {l.coach} · {l.location}
       </p>
       <h3>
         Daftar hadir{" "}
@@ -751,7 +826,10 @@ export function Attendance({
                 status: draft[b.id],
                 version: b.version,
               }));
-            if (entries.length || v.coachStatus !== l.coachAttendance)
+            if (
+              entries.length ||
+              (v.coachStatus && v.coachStatus !== l.coachAttendance)
+            )
               await api("lessons/" + l.id + "/attendance", "PUT", {
                 entries,
                 coachStatus: v.coachStatus,
@@ -761,17 +839,19 @@ export function Attendance({
             await refresh("Kehadiran tersimpan.", l.id);
           }}
         >
-          <Field label={"Kehadiran pelatih · " + l.coach}>
-            <select name="coachStatus" defaultValue={l.coachAttendance}>
-              {(["scheduled", "present", "excused", "absent"] as const).map(
-                (k) => (
-                  <option key={k} value={k}>
-                    {statuses[k]}
-                  </option>
-                ),
-              )}
-            </select>
-          </Field>
+          {l.coachId && (
+            <Field label={"Kehadiran pelatih · " + l.coach}>
+              <select name="coachStatus" defaultValue={l.coachAttendance}>
+                {(["scheduled", "present", "excused", "absent"] as const).map(
+                  (k) => (
+                    <option key={k} value={k}>
+                      {statuses[k]}
+                    </option>
+                  ),
+                )}
+              </select>
+            </Field>
+          )}
           {l.bookings.map((b) => (
             <div className="roster" key={b.id}>
               <div>

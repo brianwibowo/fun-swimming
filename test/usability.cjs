@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
 const { withBrowserApp } = require("./browser-environment.cjs");
 const { hashPassword } = require("../dist/api/password.js");
+const { recordAttendance } = require("../dist/api/attendance.js");
+const { checkSchedule, checkReminders } = require("./usability/reminders.cjs");
 const { inspectMobile } = require("./usability/mobile.cjs");
 const enroll = require("./usability/enrollment.cjs");
 const { family, coach, review } = require("./usability/session.cjs");
@@ -42,8 +44,9 @@ async function prepareClass(db) {
     },
     orderBy: { id: "asc" },
   });
-  await db.lesson.create({
+  const lesson = await db.lesson.create({
     data: {
+      coachId: instructor.id,
       coach: instructor.name,
       groupName: fixture.groupName,
       program: "Grup Anak",
@@ -53,7 +56,11 @@ async function prepareClass(db) {
       capacity: 5,
       bookings: { create: { studentId: peer.studentId, passId: peer.id } },
     },
+    include: { bookings: true },
   });
+  await db.$transaction((tx) =>
+    recordAttendance(tx, lesson.bookings[0], "present"),
+  );
   return fixture;
 }
 
@@ -62,7 +69,14 @@ async function verifyRecords(db, fixture) {
     where: { name: fixture.childName },
     include: {
       passes: { include: { invoices: { include: { payments: true } } } },
-      bookings: { include: { changes: true, lesson: true } },
+      bookings: {
+        include: {
+          changes: true,
+          lesson: true,
+          evaluation: true,
+          reportAuthor: { select: { email: true, coachId: true } },
+        },
+      },
       accounts: {
         include: { account: { select: { email: true, role: true } } },
       },
@@ -96,6 +110,11 @@ async function verifyRecords(db, fixture) {
     [-1],
   );
   assert.equal(booking.progress, fixture.reportText);
+  assert.equal(booking.evaluation.exercise, "Meluncur dengan papan");
+  assert.ok(booking.reportedAt);
+  assert.equal(booking.lesson.date, fixture.lessonDate);
+  assert.equal(booking.reportAuthor.email, fixture.coachEmail);
+  assert.equal(booking.reportAuthor.coachId, booking.lesson.coachId);
 }
 
 async function deviceJourney({ browser, base, db }, mobile) {
@@ -158,6 +177,7 @@ async function deviceJourney({ browser, base, db }, mobile) {
     const admin = await login("Admin", "admin@funswim.test");
     await enroll(admin);
     const siswa = await login("Siswa", fixture.studentEmail);
+    await checkSchedule(siswa);
     await family(siswa);
     const pelatih = await login("Pelatih", fixture.coachEmail);
     await coach(pelatih);
@@ -165,6 +185,7 @@ async function deviceJourney({ browser, base, db }, mobile) {
     await siswa.page.reload();
     await review(siswa);
     await verifyRecords(db, fixture);
+    await checkReminders({ db, base, admin, siswa, pelatih });
     if (mobile) await inspectMobile(admin, pelatih, siswa);
     assert.deepEqual(errors, [], "Galat JavaScript di browser");
     console.log(

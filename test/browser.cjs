@@ -1,5 +1,9 @@
 const assert = require("node:assert/strict");
 const { withBrowserApp } = require("./browser-environment.cjs");
+const { checkPayroll, checkPayrollAccess } = require("./payroll.cjs");
+const { checkThumbnails } = require("./service-thumbnails.cjs");
+const { checkStudentImport } = require("./student-import.cjs");
+const { checkGroups } = require("./groups.cjs");
 
 async function checkStatusCards(page, fieldLabel, statuses, otherStatus) {
   const cards = page.locator(".stats .stat");
@@ -76,8 +80,7 @@ async function checkEnrollment(page) {
   await dialog.getByRole("button", { name: "Jadwalkan sesi" }).click();
   await dialog.getByRole("button", { name: "Buat pertemuan baru" }).click();
   await dialog.getByLabel("Kelompok (opsional)").fill("Kelas Uji Alur");
-  const coach = await dialog.locator("#coaches option").first().textContent();
-  await dialog.getByLabel("Nama pelatih").fill(coach);
+  await dialog.getByLabel("Pelatih (opsional)").selectOption({ index: 1 });
   const inFiveDays = new Date(Date.now() + 5 * 86400000)
     .toISOString()
     .slice(0, 10);
@@ -99,7 +102,7 @@ async function checkEnrollment(page) {
   await dialog.getByRole("button", { name: "Tutup", exact: true }).click();
 }
 
-withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }) => {
+withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base, db }) => {
     for (const [role, navs] of Object.entries({
       admin: [
         "Dashboard",
@@ -111,7 +114,7 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
         "Keanggotaan",
         "Pengaturan",
       ],
-      pelatih: ["Dashboard", "Jadwal & Sesi"],
+      pelatih: ["Dashboard", "Jadwal & Sesi", "Katalog Layanan"],
       siswa: ["Beranda", "Katalog Layanan"],
     })) {
       const ctx = await browser.newContext({
@@ -140,6 +143,7 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
           siswa: "student",
         }[role],
       );
+      if (role !== "admin") await checkPayrollAccess(p, base, db);
       await p.getByLabel("Tema tampilan").selectOption("dark");
       await p.waitForFunction(() =>
         document.documentElement.classList.contains("dark"),
@@ -192,6 +196,7 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
             ".content .panel, .content .service-card, .content .stats",
           ),
         );
+        if (nav === "Katalog Layanan") await checkThumbnails(p, role, base);
         if (role === "siswa" && nav === "Beranda") {
           const student = p.getByLabel("Profil siswa", { exact: true });
           assert.equal(await student.locator("option").count(), 2);
@@ -229,7 +234,10 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
             0,
           );
         }
-        if (role === "admin" && nav === "Data Murid") await checkEnrollment(p);
+        if (role === "admin" && nav === "Data Murid") {
+          await checkEnrollment(p);
+          await checkStudentImport(p, base, db);
+        }
         if (role === "admin" && nav === "Keuangan") {
           await checkStatusCards(
             p,
@@ -249,6 +257,7 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
             .first()
             .waitFor();
           await p.getByRole("button", { name: "Tutup", exact: true }).click();
+          await checkPayroll(p, base, db);
         }
         if (role === "admin" && nav === "Jadwal & Sesi") {
           await p
@@ -271,7 +280,8 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
           await detail
             .getByRole("button", { name: "Laporan latihan", exact: true })
             .click();
-          await detail.getByLabel("Materi latihan kelas").waitFor();
+          await detail.getByRole("heading", { name: "Daily Progress Report" }).waitFor();
+          await detail.getByRole("combobox", { name: "Name", exact: true }).waitFor();
           await detail
             .getByRole("button", { name: "Peserta & absensi", exact: true })
             .click();
@@ -286,6 +296,7 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
           await p
             .getByRole("button", { name: "Perkembangan murid", pressed: true })
             .waitFor();
+          await checkGroups(p, base, db);
         }
         if (role === "admin" && nav === "Keanggotaan") {
           await checkStatusCards(
@@ -348,8 +359,15 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
           const { lessons } = await (
             await ctx.request.get(base + "/api/portal")
           ).json();
-          const session = lessons.find((l) =>
-            l.bookings.some((b) => b.status === "present"),
+          await p.getByRole("button", { name: "Kalender", exact: true }).click();
+          await p.locator(".calendar-sessions button").first().click();
+          await p.getByRole("button", { name: "Laporan latihan", exact: true }).click();
+          await p.getByText("Daily Progress Report", { exact: true }).waitFor();
+          await p.getByRole("button", { name: "Kembali ke jadwal" }).click();
+          const session = lessons.find(
+            (l) =>
+              Date.parse(l.date + "T" + l.time + ":00+07:00") <= Date.now() &&
+              l.bookings.some((b) => b.status === "present"),
           );
           await p
             .getByRole("button", { name: "Rekap kehadiran", exact: true })
@@ -364,7 +382,11 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
           await p
             .getByRole("button", { name: "Laporan latihan", exact: true })
             .click();
-          await p.getByLabel("Materi latihan kelas").fill("Materi uji sesi");
+          const attendee = session.bookings.find((b) => b.status === "present");
+          await p.getByRole("combobox", { name: "Name", exact: true })
+            .selectOption(String(attendee.id));
+          await p.getByLabel("Exercise", { exact: true }).fill("Materi uji sesi");
+          await p.getByLabel("Result", { exact: true }).fill("Hasil evaluasi uji");
           await p
             .getByRole("button", { name: "Kehadiran", exact: true })
             .click();
@@ -372,18 +394,26 @@ withBrowserApp({ demoPreview: true, verifySeed: true }, async ({ browser, base }
             .getByRole("button", { name: "Laporan latihan", exact: true })
             .click();
           assert.equal(
-            await p.getByLabel("Materi latihan kelas").inputValue(),
+            await p.getByLabel("Exercise", { exact: true }).inputValue(),
             "Materi uji sesi",
           );
           await p
-            .getByRole("button", { name: "Simpan laporan", exact: true })
+            .getByRole("button", { name: "Simpan & publikasikan", exact: true })
             .click();
-          await p.getByText("Laporan tersimpan.", { exact: true }).waitFor();
+          await p.getByText("Laporan dipublikasikan.", { exact: true }).waitFor();
           const updated = await (
             await ctx.request.get(base + "/api/portal")
           ).json();
           const saved = updated.lessons.find((l) => l.id === session.id);
-          assert.equal(saved.material, "Materi uji sesi");
+          assert.equal(saved.material, session.material);
+          assert.equal(saved.notes, session.notes);
+          const published = saved.bookings.find((b) => b.id === attendee.id);
+          assert.equal(published.progress, "Hasil evaluasi uji");
+          assert.deepEqual(published.evaluation, {
+            ...attendee.evaluation,
+            exercise: "Materi uji sesi",
+          });
+          assert.ok(published.reportedAt);
           assert.deepEqual(
             saved.bookings.map((b) => [b.id, b.status, b.pass.remaining]),
             session.bookings.map((b) => [b.id, b.status, b.pass.remaining]),

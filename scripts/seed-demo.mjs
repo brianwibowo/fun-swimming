@@ -229,6 +229,7 @@ async function populate(tx) {
   await tx.accountStudent.create({
     data: { accountId: role("student").id, studentId: students[1].id },
   });
+  const coachIds = new Map((await tx.coach.findMany()).map(c => [c.name, c.id]));
   async function lesson({
     offset,
     time,
@@ -245,11 +246,20 @@ async function populate(tx) {
       at = when(date, time);
     const duration = plan.duration ?? 60;
     const closed = !!states;
+    const coachId = coachIds.get(coachNames[coachIndex]);
+    const swimGroup = group ? await tx.swimGroup.upsert({
+      where: { program_name: { program: plan.program, name: group } },
+      create: { program: plan.program, name: group, location, coachId,
+        members: { create: participants.map(({ person }) => ({ studentId: person.id })) } },
+      update: {},
+    }) : null;
     const l = await tx.lesson.create({
       data: {
         date,
         time,
         coach: coachNames[coachIndex],
+        coachId,
+        groupId: swimGroup?.id,
         location,
         groupName: group,
         program: plan.program,

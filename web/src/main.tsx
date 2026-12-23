@@ -1,3 +1,6 @@
+import { SwimGroups } from "./swim-groups";
+import { ReminderCenter } from "./reminders";
+import { StudentImport } from "./student-import";
 import { ServiceBooking, RecentBookings } from "./service-booking";
 import { LessonCalendar } from "./lesson-calendar";
 import { PaginatedList } from "./pagination";
@@ -9,7 +12,7 @@ import { ProfileMenu } from "./profile-menu";
 import { NavigationSidebar } from "./navigation-sidebar";
 import { ThemeSwitch } from "./theme-switch";
 import { createRoot } from "react-dom/client";
-import { CalendarDays, ListChecks, Menu, Plus, Bell } from "lucide-react";
+import { CalendarDays, ListChecks, Menu, Plus } from "lucide-react";
 import { dayInJakarta, questions, statuses } from "../../shared/workflow";
 import {
   api,
@@ -173,8 +176,8 @@ function Profile({
         <div>
           <h3>{d.name}</h3>
           <small>
-            {d.kind === "child" ? "Anak" : "Dewasa / Lansia"} · +
-            {d.contact.phone}
+            {d.kind ? (d.kind === "child" ? "Anak" : "Dewasa / Lansia") : "Profil belum lengkap"}
+            {d.contact && " · +" + d.contact.phone}
           </small>
         </div>
       </div>
@@ -211,17 +214,17 @@ function Profile({
         <dl>
           <dt>Tempat, tanggal lahir</dt>
           <dd>
-            {d.birthPlace}, {displayDate(d.birthDate)}
+            {[d.birthPlace, d.birthDate && displayDate(d.birthDate)].filter(Boolean).join(", ") || "Belum diisi"}
           </dd>
           {d.guardian && (
             <>
               <dt>Orang tua / wali</dt>
               <dd>{d.guardian}</dd>
               <dt>Alamat</dt>
-              <dd>{d.address}</dd>
+              <dd>{d.address || "Belum diisi"}</dd>
             </>
           )}
-          {questions[d.kind].map((q) => (
+          {d.kind && questions[d.kind].map((q) => (
             <React.Fragment key={q.key}>
               <dt>{q.label}</dt>
               <dd>{d.answers[q.key] || "Belum diisi"}</dd>
@@ -229,6 +232,18 @@ function Profile({
           ))}
         </dl>
       </details>
+      {d.importInfo && (
+        <details>
+          <summary>Data kelas saat impor</summary>
+          <dl>
+            <dt>Jenis kelas</dt><dd>{d.importInfo.program || "—"}</dd>
+            <dt>Kelompok</dt><dd>{d.importInfo.groupName || "—"}</dd>
+            <dt>Hari latihan</dt><dd>{d.importInfo.trainingDay || "—"}</dd>
+            <dt>Pelatih</dt><dd>{d.importInfo.coach || "—"}</dd>
+            <dt>Status keanggotaan</dt><dd>{d.importInfo.membership || "—"}</dd>
+          </dl>
+        </details>
+      )}
       <div className="section-title">
         <h3>Paket murid</h3>
         <button className="secondary" onClick={issue}>
@@ -587,8 +602,8 @@ function App() {
     [
       s.name,
       s.guardian ?? "",
-      s.contact.phone,
-      "0" + s.contact.phone.replace(/^62/, ""),
+      s.contact?.phone ?? "",
+      s.contact ? "0" + s.contact.phone.replace(/^62/, "") : "",
     ]
       .join(" ")
       .toLowerCase()
@@ -597,16 +612,16 @@ function App() {
   const filteredStudents = students.filter(
     (s) =>
       (!program ||
+        s.importInfo?.program === program ||
+        desk.swimGroups.some(g => g.program === program && g.members.some(m => m.studentId === s.id)) ||
         desk.passes.some(
           (p) => p.studentId === s.id && p.program === program,
         )) &&
       (!groupFilter ||
-        desk.lessons.some(
-          (l) =>
-            l.groupName === groupFilter &&
-            (!program || l.program === program) &&
-            l.bookings.some((b) => b.studentId === s.id),
-        )),
+        desk.swimGroups.some(g => g.name === groupFilter && (!program || g.program === program) && g.members.some(m => m.studentId === s.id)) ||
+        (s.importInfo?.groupName === groupFilter &&
+          (!program || s.importInfo.program === program) &&
+          !desk.swimGroups.some(g => g.members.some(m => m.studentId === s.id)))),
   );
   const schedule = desk.lessons.filter(
     (l) =>
@@ -617,17 +632,19 @@ function App() {
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
+  const importLabels = desk.students.flatMap((s) => s.importInfo ? [s.importInfo] : []);
   const classPrograms = [
-    ...new Set(
-      [...desk.plans, ...desk.passes, ...desk.lessons].map((p) => p.program),
-    ),
+    ...new Set([
+      ...[...desk.plans, ...desk.passes, ...desk.lessons, ...desk.swimGroups].map((p) => p.program),
+      ...importLabels.flatMap((info) => info.program ? [info.program] : []),
+    ]),
   ].sort();
+  const studentGroups = [...importLabels, ...desk.swimGroups.map(g => ({program: g.program, groupName: g.name}))];
   const groupNames = [
     ...new Set(
-      desk.lessons
+      studentGroups
         .filter((l) => !program || l.program === program)
-        .map((l) => l.groupName)
-        .filter(Boolean),
+        .flatMap((l) => l.groupName ? [l.groupName] : []),
     ),
   ].sort();
   const openStudent = (id: number) => setModal({ type: "detail", id });
@@ -721,17 +738,14 @@ function App() {
             {desk.settings.name} <i>›</i> <b>{pages[menuPage].name}</b>
           </span>
           <div className="top-actions">
-            {expiring.length > 0 && (
-              <button
-                className="notice-button"
-                aria-label={expiring.length + " paket perlu diperpanjang"}
-                title={expiring.length + " paket perlu diperpanjang"}
-                onClick={() => setModal({ type: "alerts" })}
-              >
-                <Bell size={17} />
-                <span>{expiring.length}</span>
-              </button>
-            )}
+            <ReminderCenter
+              revision={desk}
+              membership={{ count: expiring.length, open: () => setModal({ type: "alerts" }) }}
+              go={async r => {
+                await load();
+                setModal({ type: r.kind === "schedule" ? "attendance" : "report", id: r.lessonId, bookingId: r.bookingId });
+              }}
+            />
             <ThemeSwitch />
             {session && (
               <ProfileMenu
@@ -767,14 +781,6 @@ function App() {
                   Input Kehadiran
                 </button>
               )}
-              {page === "finance" && (
-                <button
-                  className="primary"
-                  onClick={() => setModal({ type: "newPayment" })}
-                >
-                  Tambah transaksi
-                </button>
-              )}
               {page === "plans" && (
                 <button
                   className="primary"
@@ -803,6 +809,7 @@ function App() {
                 </button>
               )}
 
+              {page === "students" && <StudentImport reload={load} />}
               {(page === "students" ||
                 page === "lessons" ||
                 page === "lessons/list") && (
@@ -845,7 +852,7 @@ function App() {
                       setProgram(v);
                       if (
                         v &&
-                        !desk.lessons.some(
+                        !studentGroups.some(
                           (l) => l.program === v && l.groupName === groupFilter,
                         )
                       )
@@ -869,9 +876,9 @@ function App() {
                     filteredStudents.map((s) => [
                       s.id,
                       s.name,
-                      s.kind === "child" ? "Anak" : "Dewasa / Lansia",
+                      s.kind === "child" ? "Anak" : s.kind === "adult" ? "Dewasa / Lansia" : "",
                       s.guardian ?? "",
-                      s.contact.phone,
+                      s.contact?.phone ?? "",
                     ]),
                   )
                 }
@@ -905,6 +912,7 @@ function App() {
           {page === "lessons" && (
             <LessonCalendar lessons={desk.lessons} open={openLesson} />
           )}
+          {page === "lessons/groups" && <SwimGroups desk={desk} reload={load} />}
           {page === "lessons/list" && (
             <Panel
               title="Jadwal latihan"
@@ -998,6 +1006,8 @@ function App() {
           {page === "finance" && (
             <Finance
               desk={desk}
+              reload={load}
+              receive={() => setModal({ type: "newPayment" })}
               open={(id) => setModal({ type: "invoice", id })}
               create={() => setModal({ type: "newInvoice" })}
             />
@@ -1278,7 +1288,7 @@ function App() {
               </div>
               <div hidden={modal.type !== "report"}>
                 <ReportForm
-                  history={desk.lessons}
+                  active={modal.type === "report"}
                   lesson={lesson}
                   bookingId={"bookingId" in modal ? modal.bookingId : undefined}
                   selectBooking={(bookingId) => setModal({ type: "report", id: lesson.id, bookingId })}

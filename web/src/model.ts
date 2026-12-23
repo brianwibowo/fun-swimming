@@ -17,9 +17,16 @@ export type Student = {
   createdAt: string;
   id: number;
   name: string;
-  kind: "child" | "adult";
+  kind: "child" | "adult" | null;
   guardian: string | null;
-  contact: { phone: string };
+  contact: { phone: string } | null;
+  importInfo: {
+    program: string | null;
+    groupName: string | null;
+    trainingDay: string | null;
+    coach: string | null;
+    membership: string | null;
+  } | null;
 };
 export type Plan = {
   enabled: boolean;
@@ -59,13 +66,35 @@ export type Booking = {
   version: number;
   student: {
     name: string;
-    birthDate: string;
+    birthPlace: string | null;
+    birthDate: string | null;
     gender: string | null;
     guardian: string | null;
   };
   pass: { name: string; remaining: number; access: Pass["access"] };
 };
+export type SwimGroup = {
+  id: number;
+  name: string;
+  program: string;
+  location: string;
+  coachId: number | null;
+  manualCoach: string | null;
+  version: number;
+  members: { studentId: number }[];
+};
+export type Payroll = {
+  id: number;
+  coachId: number;
+  coachName: string;
+  start: string;
+  end: string;
+  amount: number;
+  expense: { id: number; date: string } | null;
+};
 export type Lesson = {
+  coachId: number | null;
+  groupId: number | null;
   groupName: string;
   location: string;
   duration: number;
@@ -81,6 +110,12 @@ export type Lesson = {
   capacity: number;
   bookings: Booking[];
 };
+export function lessonReportStatus(lesson: Lesson) {
+  const present = lesson.bookings.filter((b) => b.status === "present");
+  const published = present.filter((b) => b.reportedAt).length;
+  if (!published) return "Belum diisi";
+  return published === present.length ? "Tersimpan" : "Sebagian";
+}
 export type Coach = {
   id: number;
   name: string;
@@ -128,6 +163,8 @@ export type Invoice = {
   payments: Payment[];
 };
 export type Desk = {
+  swimGroups: SwimGroup[];
+  payrolls: Payroll[];
   demoPreview: boolean;
   coaches: Coach[];
   settings: Settings;
@@ -146,9 +183,9 @@ export type Desk = {
 export type Detail = Student & {
   accounts: { account: Pick<InternalUser, "id" | "email" | "active"> }[];
   gender: string | null;
-  birthPlace: string;
-  birthDate: string;
-  address: string;
+  birthPlace: string | null;
+  birthDate: string | null;
+  address: string | null;
   answers: Record<string, string>;
   passes: Pass[];
   bookings: {
@@ -172,10 +209,13 @@ export async function api<T>(
   method = "GET",
   data?: unknown,
 ): Promise<T> {
+  const form = data instanceof FormData;
   const res = await fetch("/api/" + path, {
     method,
-    headers: method === "GET" ? {} : { "Content-Type": "application/json" },
-    body: method === "GET" ? undefined : JSON.stringify(data ?? {}),
+    headers:
+      method === "GET" || form ? {} : { "Content-Type": "application/json" },
+    body:
+      method === "GET" ? undefined : form ? data : JSON.stringify(data ?? {}),
   });
   if (!res.ok) {
     const error = await res.json().catch(() => ({}));

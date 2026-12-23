@@ -821,7 +821,58 @@ button.stat:hover {
   padding: 5px 0;
 }
 .table-scroll {
-  overflow: auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.table-scroll :is(th, td) {
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.member-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .6rem;
+  margin-block: 1rem;
+}
+.member-add .field {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin: 0;
+}
+.dialog-body:has(.group-fields) {
+  padding: 0;
+}
+form:has(> .group-fields) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(86dvh - 70px);
+}
+.group-fields {
+  padding: 1rem clamp(1rem, 3vw, 1.4rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.group-fields .pair, .group-fields .field {
+  min-width: 0;
+}
+.group-fields ~ .form-foot {
+  margin: 0;
+  padding: .75rem clamp(1rem, 3vw, 1.4rem);
+  border-top: 1px solid var(--border);
+}
+.group-fields + .error {
+  margin: .5rem 1rem;
+}
+@media (max-width: 640px) {
+  .group-fields .pair { gap: 0; }
+  .member-add .field { flex-basis: 145px; }
+}
+.schedule-members {
+  border-top: 1px solid var(--border);
+  padding-top: .75rem;
 }
 table {
   border-collapse: collapse;
@@ -867,7 +918,7 @@ th {
   max-inline-size: min(15rem, 50vw);
   text-align: start;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
 }
 @media (max-width: 850px) {
   .invoice-number,

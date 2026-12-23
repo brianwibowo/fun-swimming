@@ -394,6 +394,17 @@ test(
           },
         ],
       };
+      for (const incomplete of [
+        { bookingId: session.id, text: "Hanya hasil" },
+        { bookingId: session.id, text: "", evaluation: { exercise: "Menyelam" } },
+      ]) {
+        await call("lessons/" + first.id + "/report", "PUT", {
+          ...report, material: "", progress: [incomplete],
+        }, 400);
+      }
+      const unpublished = await db.booking.findUniqueOrThrow({ where: { id: session.id } });
+      assert.equal(unpublished.reportedAt, null);
+      assert.equal(unpublished.createdBy, null);
       await call("lessons/" + first.id + "/report", "PUT", report);
       await call("lessons/" + first.id + "/report", "PUT", report, 409);
       assert.equal(
@@ -648,6 +659,7 @@ test(
               portal.lessons.every((l) => l.coach === coach.name),
           );
           await mark(first, []);
+          await call("bookings/" + session.id + "/progress-history", "GET", undefined, 403);
           await mark(l, [], 403);
           await call("lessons/" + first.id + "/report", "PUT", {
             ...report,
@@ -660,6 +672,13 @@ test(
             portal.students.map((s) => s.id).sort(),
             [...binding.studentIds].sort(),
           );
+          const previous = portal.students.find((s) => s.id === a)
+            .bookings.find((booking) => booking.id === session.id);
+          assert.equal(previous.status, "moved");
+          assert.equal(previous.lesson.material, "");
+          assert.equal(previous.lesson.reportVersion, 0);
+          assert.equal(previous.reportedAt, null);
+          assert.equal(previous.progress, "");
           await mark(first, [], 403);
           if (!binding.studentIds.includes(b))
             await call("bookings/" + other.id + "/confirm", "POST", {}, 404);
@@ -807,6 +826,7 @@ test(
         row(c2, "excused"),
       ];
       await call(reportPath, "PUT", form);
+      assert.equal((await db.booking.findUniqueOrThrow({ where: { id: c2.id } })).createdBy, null);
       await call(reportPath, "PUT", form, 409);
       assert.equal(await bal(p1.id), p1.remaining - 1);
       assert.equal(await bal(p2.id), p2.remaining);

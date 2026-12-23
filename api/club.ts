@@ -16,6 +16,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { confirmationDeadline, PassAccess } from "./pass-access";
 import { Db } from "./db";
+import { assignment, resolveCoach } from "./groups";
 import { billFields, invoiceData } from "./operations";
 import {
   AdminGuard,
@@ -45,7 +46,11 @@ const passInput = z.object({
 });
 const lessonInput = z.object({
   planId: id,
-  coach: label,
+  ...assignment,
+  coach: z.string().trim().max(180).optional(),
+  groupId: id.nullable().optional(),
+  groupVersion: z.number().int().nonnegative().optional(),
+  memberPassIds: z.array(id).max(200).default([]),
   location: label.optional(),
   duration: z.number().int().min(1).max(720).optional(),
   groupName: z.string().trim().max(180).optional(),
@@ -53,6 +58,15 @@ const lessonInput = z.object({
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
 });
 const bookingInput = z.object({ passId: id });
+const importInfoView = {
+  select: {
+    program: true,
+    groupName: true,
+    trainingDay: true,
+    coach: true,
+    membership: true,
+  },
+};
 const attendanceInput = z.object({
   coachStatus: z.enum(["scheduled", "present", "excused", "absent"]).optional(),
   previousCoachStatus: z.string().optional(),
@@ -72,7 +86,13 @@ export const lessonView = {
     include: {
       evaluation: true,
       student: {
-        select: { name: true, birthDate: true, gender: true, guardian: true },
+        select: {
+          name: true,
+          birthPlace: true,
+          birthDate: true,
+          gender: true,
+          guardian: true,
+        },
       },
       pass: { select: { name: true, remaining: true, access: true } },
       replacement: { select: { lessonId: true } },
@@ -97,6 +117,29 @@ export function lessonWithEvaluation<
   },
 >(l: T) {
   return { ...l, bookings: l.bookings.map(bookingWithEvaluation) };
+}
+
+async function eligiblePass(
+  tx: Prisma.TransactionClient,
+  passId: number,
+  lesson: { program: string; date: string },
+) {
+  await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${passId} FOR UPDATE`;
+  const pass = await tx.pass.findUniqueOrThrow({ where: { id: passId } });
+  if (pass.access !== "active")
+    throw new ConflictException(
+      "Aktifkan kembali paket sebelum menambah jadwal.",
+    );
+  if (
+    pass.program !== lesson.program ||
+    pass.start > lesson.date ||
+    (pass.end && pass.end < lesson.date)
+  )
+    throw new BadRequestException(
+      "Paket tidak sesuai dengan program atau tanggal pertemuan.",
+    );
+  if (!pass.remaining) throw new ConflictException("Sesi paket sudah habis.");
+  return pass;
 }
 
 @Controller()
@@ -127,6 +170,8 @@ export class ClubController {
       coaches,
       settings,
       invoices,
+      swimGroups,
+      payrolls,
     ] = await this.db.$transaction([
       this.db.student.findMany({
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -137,6 +182,7 @@ export class ClubController {
           guardian: true,
           createdAt: true,
           contact: { select: { phone: true } },
+          importInfo: importInfoView,
         },
       }),
       this.db.plan.findMany({ orderBy: { id: "asc" } }),
@@ -166,8 +212,18 @@ export class ClubController {
         orderBy: { id: "desc" },
         include: { reservation: true, payments: { orderBy: { id: "desc" } } },
       }),
+      this.db.swimGroup.findMany({
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        include: { members: { select: { studentId: true } } },
+      }),
+      this.db.payroll.findMany({
+        orderBy: { id: "desc" },
+        include: { expense: true },
+      }),
     ]);
     return {
+      swimGroups,
+      payrolls,
       demoPreview:
         process.env.NODE_ENV !== "production" &&
         process.env.FSC_DEMO_PREVIEW === "true",
@@ -192,6 +248,8 @@ export class ClubController {
   private saveStudent(body: unknown, id?: number) {
     const { phone, ...fields } = studentInput.parse(body);
     return this.db.$transaction(async (tx) => {
+      // Keep the same Student → Contact lock order as bulk import.
+      await tx.$executeRaw`LOCK TABLE "Student" IN ROW EXCLUSIVE MODE`;
       const contact = await tx.contact.upsert({
         where: { phone },
         update: { phone },
@@ -214,8 +272,11 @@ export class ClubController {
       where: { id: studentId },
       include: {
         contact: true,
+        importInfo: importInfoView,
         accounts: {
-          select: { account: { select: { id: true, email: true, active: true } } },
+          select: {
+            account: { select: { id: true, email: true, active: true } },
+          },
           orderBy: { accountId: "asc" },
         },
         passes: { orderBy: { id: "desc" } },
@@ -325,29 +386,61 @@ export class ClubController {
         throw new ConflictException(
           "Tanggal di luar masa aktif paket peserta.",
         );
-      const coach = await tx.coach.upsert({
-        where: { name: data.coach },
-        update: {},
-        create: { name: data.coach },
-      });
-      await tx.$queryRaw`SELECT id FROM "Coach" WHERE id=${coach.id} FOR UPDATE`;
+      const groupId =
+        data.groupId === undefined && !data.groupName
+          ? old?.groupId
+          : data.groupId;
+      if (groupId)
+        await tx.$queryRaw`SELECT id FROM "SwimGroup" WHERE id=${groupId} FOR UPDATE`;
+      const group = groupId
+        ? await tx.swimGroup.findUniqueOrThrow({
+            where: { id: groupId },
+            include: { members: { select: { studentId: true } } },
+          })
+        : null;
       if (
-        !(await tx.coach.findUniqueOrThrow({ where: { id: coach.id } })).active
+        group &&
+        (group.program !== program ||
+          (data.groupVersion !== undefined &&
+            data.groupVersion !== group.version))
       )
-        throw new ConflictException("Pelatih sudah nonaktif.");
+        throw new ConflictException(
+          "Periksa kembali grup dan kategori latihan.",
+        );
+      const overrideCoach =
+        data.coachId !== undefined ||
+        data.manualCoach !== undefined ||
+        data.coach !== undefined;
+      const defaults = old && old.groupId === (group?.id ?? null) ? old : group;
+      const selected = await resolveCoach(
+        tx,
+        overrideCoach || !defaults
+          ? data
+          : {
+              coachId: defaults.coachId,
+              manualCoach:
+                "manualCoach" in defaults
+                  ? (defaults.manualCoach ?? "")
+                  : !defaults.coachId && defaults.coach !== "Belum ditentukan"
+                    ? defaults.coach
+                    : "",
+            },
+      );
       const duration = data.duration ?? old?.duration ?? plan?.duration ?? 60;
       const minutes = (time: string) =>
         Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
       const from = minutes(data.time);
       if (from + duration > 1440)
         throw new BadRequestException("Pertemuan melewati pergantian hari.");
-      const peers = await tx.lesson.findMany({
-        where: {
-          date: data.date,
-          coach: data.coach,
-          ...(lessonId ? { id: { not: lessonId } } : {}),
-        },
-      });
+      const peers = !selected.coachId
+        ? []
+        : await tx.lesson.findMany({
+            where: {
+              date: data.date,
+              coachId: selected.coachId,
+              ...(lessonId ? { id: { not: lessonId } } : {}),
+            },
+          });
       if (
         peers.some(
           (l) =>
@@ -360,32 +453,80 @@ export class ClubController {
         );
       const location =
         data.location ??
+        defaults?.location ??
         old?.location ??
         (await tx.clubSettings.findUniqueOrThrow({ where: { id: 1 } }))
           .location;
+      const groupName = group?.name ?? data.groupName ?? old?.groupName ?? "";
+      let linkedGroup = group?.id ?? null;
+      if (groupName && !linkedGroup) {
+        const existing = await tx.swimGroup.upsert({
+          where: { program_name: { program, name: groupName } },
+          create: {
+            program,
+            name: groupName,
+            location,
+            coachId: selected.coachId,
+            manualCoach: selected.manualCoach,
+          },
+          update: {},
+        });
+        linkedGroup = existing.id;
+      }
       const values = {
-        coach: data.coach,
+        coach: selected.name ?? selected.manualCoach ?? "Belum ditentukan",
+        coachId: selected.coachId,
+        groupId: linkedGroup,
         program,
         capacity,
         duration,
         location,
         date: data.date,
         time: data.time,
-        groupName: data.groupName ?? "",
+        groupName,
       };
       if (
         old &&
         (old.date !== values.date ||
           old.time !== values.time ||
-          old.duration !== values.duration)
-      )
+          old.duration !== values.duration ||
+          old.location !== values.location)
+      ) {
+        await tx.reminder.updateMany({
+          where: {
+            kind: "schedule",
+            booking: { lessonId: old.id, status: "scheduled" },
+          },
+          data: { readAt: null, sentAt: new Date() },
+        });
         await tx.booking.updateMany({
           where: { lessonId: old.id, status: "scheduled" },
           data: { confirmedAt: null, confirmBy: confirmationDeadline(values) },
         });
-      return old
-        ? tx.lesson.update({ where: { id: old.id }, data: values })
-        : tx.lesson.create({ data: values });
+      }
+      if (old) return tx.lesson.update({ where: { id: old.id }, data: values });
+      const lesson = await tx.lesson.create({ data: values });
+      if (data.memberPassIds.length) {
+        if (!group || data.memberPassIds.length > capacity)
+          throw new BadRequestException("Periksa kapasitas atau pilihan grup.");
+        const members = new Set(group.members.map((m) => m.studentId));
+        const bookings = [];
+        for (const passId of data.memberPassIds.sort((a, b) => a - b)) {
+          const pass = await eligiblePass(tx, passId, lesson);
+          if (!members.delete(pass.studentId))
+            throw new BadRequestException(
+              "Pilih satu paket untuk setiap anggota grup.",
+            );
+          bookings.push({
+            passId,
+            lessonId: lesson.id,
+            studentId: pass.studentId,
+            confirmBy: confirmationDeadline(lesson),
+          });
+        }
+        await tx.booking.createMany({ data: bookings });
+      }
+      return lesson;
     });
   }
   @Post("lessons/:id/bookings")
@@ -405,22 +546,7 @@ export class ClubController {
           },
         },
       });
-      await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${passId} FOR UPDATE`;
-      const pass = await tx.pass.findUniqueOrThrow({ where: { id: passId } });
-      if (pass.access !== "active")
-        throw new ConflictException(
-          "Aktifkan kembali paket sebelum menambah jadwal.",
-        );
-      if (
-        pass.program !== lesson.program ||
-        pass.start > lesson.date ||
-        (pass.end && pass.end < lesson.date)
-      )
-        throw new BadRequestException(
-          "Paket tidak sesuai dengan program atau tanggal pertemuan.",
-        );
-      if (!pass.remaining)
-        throw new ConflictException("Sesi paket sudah habis.");
+      const pass = await eligiblePass(tx, passId, lesson);
       if (lesson._count.bookings >= lesson.capacity)
         throw new ConflictException("Kelas sudah penuh.");
       return tx.booking.create({
@@ -536,6 +662,10 @@ export class ClubController {
       });
       checkInstructor(req, lesson.instructor);
       if (coachStatus && coachStatus !== lesson.coachAttendance) {
+        if (!lesson.coachId)
+          throw new BadRequestException(
+            "Pilih pelatih terdaftar sebelum mencatat kehadiran pelatih.",
+          );
         if (previousCoachStatus !== lesson.coachAttendance)
           throw new ConflictException("Absensi pelatih telah berubah.");
         if (

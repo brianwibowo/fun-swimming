@@ -5,6 +5,12 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import type { NextFunction, Request, Response } from "express";
+import { json } from "express";
+import { StudentImportController } from "./student-import";
+import { PayrollController } from "./payroll";
+import { ReminderDelivery, RemindersController } from "./reminders";
+import { GroupsController } from "./groups";
+import { ServiceThumbnailsController } from "./service-thumbnails";
 import { Db } from "./db";
 import { UsersController } from "./users";
 import {
@@ -52,13 +58,25 @@ class InputErrors implements ExceptionFilter {
 }
 @Module({
   controllers: [
+    ServiceThumbnailsController,
+    StudentImportController,
+    PayrollController,
+    RemindersController,
+    GroupsController,
     PortalController,
     UsersController,
     AuthController,
     ClubController,
     OperationsController,
   ],
-  providers: [Db, PassAccess, AdminGuard, OperationsGuard, UserManagementGuard],
+  providers: [
+    Db,
+    PassAccess,
+    ReminderDelivery,
+    AdminGuard,
+    OperationsGuard,
+    UserManagementGuard,
+  ],
 })
 class App {}
 async function start() {
@@ -70,12 +88,19 @@ async function start() {
     if (
       req.method !== "GET" &&
       req.method !== "HEAD" &&
-      (!req.is("application/json") ||
+      ((!req.is("application/json") &&
+        !(
+          req.method === "PUT" &&
+          /^\/api\/plans\/\d+\/thumbnail$/.test(req.path) &&
+          req.is("multipart/form-data")
+        )) ||
         req.headers["sec-fetch-site"] === "cross-site")
     )
       return res.status(403).json({ message: "Permintaan tidak diizinkan." });
     next();
   });
+  app.use("/api/student-import", json({ limit: "2mb" }));
+  app.use(json());
   app.useGlobalFilters(new InputErrors());
   app.enableShutdownHooks();
   await app.listen(

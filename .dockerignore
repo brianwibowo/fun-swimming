@@ -5,3 +5,5 @@ web/dist
 .local
 .git
 *.dump
+**/.DS_Store
+FSC_Developer_Revision_Specification*.pdf

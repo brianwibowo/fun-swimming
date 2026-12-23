@@ -2,7 +2,9 @@ import { useState } from "react";
 import { dayInJakarta } from "../../shared/workflow";
 import { api, type Plan, type Desk, displayDate, rupiah } from "./model";
 import { Field, Form } from "./forms";
-import { Panel, Table, shortButton } from "./club-view";
+import { Panel, Table, StatusBadge, shortButton } from "./club-view";
+import { invoiceStatus } from "./finance";
+import { ServiceThumbnail } from "./service-thumbnail";
 export function ServiceBooking({
   plan,
   desk,
@@ -36,9 +38,13 @@ export function ServiceBooking({
         await saved(r.id);
       }}
     >
-      <p className="inset">
-        {plan.name} · {plan.credits} sesi · {rupiah(plan.price)}
-      </p>
+      <div className="booking-service">
+        <ServiceThumbnail plan={plan} />
+        <div>
+          <strong>{plan.name}</strong>
+          <p>{plan.credits} sesi · {rupiah(plan.price)}</p>
+        </div>
+      </div>
       <Field label="Nominal tagihan (Rp)">
         <input
           type="number"
@@ -76,7 +82,7 @@ export function ServiceBooking({
             type="tel"
             name="phone"
             required
-            defaultValue={student?.contact.phone}
+            defaultValue={student?.contact?.phone}
           />
         </Field>
       </div>
@@ -126,7 +132,7 @@ export function RecentBookings({
       <Table
         rows={desk.invoices.filter((i) => i.reservation)}
         filters={[]}
-        heads={["Peserta", "Layanan", "Jadwal layanan", "Tagihan", ""]}
+        heads={["Peserta", "Layanan", "Jadwal layanan", "Tagihan", "Status pembayaran", ""]}
         empty="Belum ada booking layanan."
       >
         {(i) => (
@@ -137,7 +143,8 @@ export function RecentBookings({
               {displayDate(i.reservation!.date)} · {i.reservation!.time}
             </td>
             <td>{rupiah(i.amount)}</td>
-            <td>{shortButton("Lihat invoice", () => open(i.id))}</td>
+            <td><StatusBadge label={invoiceStatus(i)} /></td>
+            <td>{shortButton("Detail pembayaran", () => open(i.id))}</td>
           </tr>
         )}
       </Table>

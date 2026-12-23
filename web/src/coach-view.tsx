@@ -1,15 +1,21 @@
 import { useState } from "react";
 import { CalendarDays, Users, Clock } from "lucide-react";
 import { dayInJakarta, statuses } from "../../shared/workflow";
-import { displayDate, type Lesson } from "./model";
+import { displayDate, lessonReportStatus, type Lesson } from "./model";
+import { LessonCalendar } from "./lesson-calendar";
 import { Panel, Table, Metrics, shortButton } from "./club-view";
 import { Attendance } from "./forms";
 import { ReportForm } from "./operations";
 import { ProgressReview } from "./progress-review";
 import { FilterViews, TableFilters } from "./table-filters";
 
-const sessionViews = ["Jadwal", "Rekap kehadiran", "Perkembangan murid"];
-const routes = ["lessons", "attendance", "reports"];
+const sessionViews = [
+  "Jadwal",
+  "Kalender",
+  "Rekap kehadiran",
+  "Perkembangan murid",
+];
+const routes = ["lessons", "calendar", "attendance", "reports"];
 
 function AttendanceRecap({
   lessons,
@@ -157,7 +163,7 @@ function SessionList({
                 .map((b) => b.student.name)
                 .join(", ") || "—"}
             </td>
-            <td>{l.reportVersion ? "Tersimpan" : "Belum diisi"}</td>
+            <td>{lessonReportStatus(l)}</td>
           </tr>
         )}
       </Table>
@@ -223,7 +229,7 @@ export function CoachView({
               bookingId={bookingId ? Number(bookingId) : undefined}
               selectBooking={(id) => nav("lessons/" + selected.id + "/laporan/" + id)}
               lesson={selected}
-              history={lessons}
+              active={report}
               saved={() => saved("")}
             />
           </div>
@@ -305,6 +311,7 @@ export function CoachView({
         change={(view) => nav(routes[sessionViews.indexOf(view)])}
       />
       {page === "lessons" && <SessionList lessons={lessons} open={open} />}
+      {page === "calendar" && <LessonCalendar lessons={lessons} open={open} />}
       {page === "attendance" && (
         <AttendanceRecap lessons={lessons} open={open} />
       )}

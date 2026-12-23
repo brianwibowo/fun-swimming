@@ -19,6 +19,7 @@ import {
   type FamilyStudent,
 } from "./family-view";
 import { CoachView } from "./coach-view";
+import { ReminderCenter } from "./reminders";
 import { ServiceCatalog } from "./service-catalog";
 type Data = { lessons?: Lesson[]; students?: FamilyStudent[]; plans?: Plan[] };
 const sections = {
@@ -30,14 +31,14 @@ const sections = {
 
 function portalRoute(coach: boolean) {
   const hash = location.hash.slice(1);
-  if (hash === "settings") return hash;
+  if (hash === "settings" || hash === "plans") return hash;
   if (
     coach &&
-    (["attendance", "reports", "lessons"].includes(hash) ||
+    (["attendance", "reports", "lessons", "calendar"].includes(hash) ||
       /^lessons\/\d+(?:\/(?:kehadiran|laporan)(?:\/\d+)?)?$/.test(hash))
   )
     return hash;
-  if (!coach && ["plans", "members", "history"].includes(hash)) return hash;
+  if (!coach && ["members", "history"].includes(hash)) return hash;
   return "dashboard";
 }
 
@@ -58,6 +59,7 @@ export function RolePortal({
     [error, setError] = useState(""),
     [message, notify] = useState("");
   const [childId, setChild] = useState(0);
+  const [selectedBooking, selectBooking] = useState<number>();
   const request = useRef(0);
   const reload = useCallback(async () => {
     const revision = ++request.current;
@@ -98,7 +100,8 @@ export function RolePortal({
       window.removeEventListener("focus", refresh);
     };
   }, [data, reload]);
-  const nav = (p: string) => {
+  const nav = (p: string, bookingId?: number) => {
+    selectBooking(bookingId);
     location.hash = p;
     setPage(p);
 
@@ -124,7 +127,7 @@ export function RolePortal({
         : "Beranda"
       : sections[section].name;
   const menu = coach
-    ? (["dashboard", "lessons"] as const)
+    ? (["dashboard", "lessons", "plans"] as const)
     : (["dashboard", "plans"] as const);
   return (
     <div className="shell">
@@ -169,6 +172,22 @@ export function RolePortal({
             Fun Swimming Course <i>›</i> <b>{title}</b>
           </span>
           <div className="top-actions">
+            <ReminderCenter
+              revision={data}
+              go={async (r) => {
+                selectBooking(undefined);
+                await reload();
+                if (coach)
+                  nav("lessons/" + r.lessonId + "/laporan/" + r.bookingId);
+                else {
+                  setChild(r.studentId);
+                  nav(
+                    r.kind === "published" ? "history" : "dashboard",
+                    r.bookingId,
+                  );
+                }
+              }}
+            />
             <ThemeSwitch />
             <ProfileMenu
               session={session}
@@ -192,6 +211,7 @@ export function RolePortal({
                     aria-label="Profil siswa"
                     value={child.id}
                     onChange={(e) => {
+                      selectBooking(undefined);
                       setChild(Number(e.target.value));
                       notify("");
                     }}
@@ -229,18 +249,19 @@ export function RolePortal({
             <p>Memuat data…</p>
           ) : (
             <>
-              {coach ? (
+              {page === "plans" ? (
+                <ServiceCatalog plans={data.plans ?? []} />
+              ) : coach ? (
                 <CoachView
                   page={page}
                   lessons={lessons}
                   nav={nav}
                   saved={saved}
                 />
-              ) : page === "plans" ? (
-                <ServiceCatalog plans={data.plans ?? []} />
               ) : child ? (
                 <FamilyView
                   key={child.id}
+                  selectedBooking={selectedBooking}
                   student={child}
                   view={
                     page === "history"

@@ -46,8 +46,13 @@ export class PortalController {
   constructor(private db: Db) {}
   @Get("portal") async portal(@Req() req: AccountRequest) {
     const { role, id, coachId } = req.account;
+    const plans = this.db.plan.findMany({
+      where: { enabled: true },
+      orderBy: { id: "asc" },
+    });
     if (role === "coach")
       return {
+        plans: await plans,
         lessons: (
           await this.db.lesson.findMany({
             where: { instructor: { id: coachId!, active: true } },
@@ -110,9 +115,15 @@ export class PortalController {
         ...s,
         bookings: s.bookings.map((b) => ({
           ...bookingWithEvaluation(
-            b.status === "present"
+            b.status === "present" && b.reportedAt
               ? b
-              : { ...b, progress: "", evaluation: null, reportedAt: null },
+              : {
+                  ...b,
+                  lesson: { ...b.lesson, material: "", reportVersion: 0 },
+                  progress: "",
+                  evaluation: null,
+                  reportedAt: null,
+                },
           ),
           canCheckIn:
             !!checkinOpen(b) &&
@@ -126,10 +137,7 @@ export class PortalController {
             ),
         })),
       })),
-      plans: await this.db.plan.findMany({
-        where: { enabled: true },
-        orderBy: { id: "asc" },
-      }),
+      plans: await plans,
     };
   }
   @Post("bookings/:id/check-in") checkIn(

@@ -60,6 +60,14 @@ export function Dialog({
           if (confirmDiscard && e.target instanceof HTMLElement)
             changedForm.current = e.target.closest("form");
         }}
+        onClickCapture={(e) => {
+          if (
+            confirmDiscard &&
+            e.target instanceof Element &&
+            e.target.closest("[data-changes-form]")
+          )
+            changedForm.current = e.target.closest("form");
+        }}
       >
         <header className="dialog-head">
           <h2 id={titleId}>{title}</h2>

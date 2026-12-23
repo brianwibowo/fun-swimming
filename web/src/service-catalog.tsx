@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Search } from "lucide-react";
 import { rupiah, type Plan } from "./model";
 import { Field } from "./forms";
+import { ServiceThumbnail } from "./service-thumbnail";
 
 export function ServiceCatalog({
   plans,
@@ -83,6 +84,7 @@ export function ServiceCatalog({
       <div className="service-grid">
         {[...groups].map(([name, variants]) => (
           <article key={name} className="panel service-card">
+            <ServiceThumbnail plan={variants[0]} editable={!!edit} />
             <small>{category(name)}</small>
             <h3>{programName(name)}</h3>
             <b>

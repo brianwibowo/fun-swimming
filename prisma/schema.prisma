@@ -8,6 +8,8 @@ datasource db {
 }
 
 model AdminAccount {
+  reports        Booking[]
+  reminders      Reminder[]
   id             Int              @id @default(autoincrement())
   name           String           @default("")
   active         Boolean          @default(true)
@@ -47,21 +49,38 @@ model Contact {
 }
 
 model Student {
+  groups     GroupMember[]
   accounts   AccountStudent[]
-  id         Int              @id @default(autoincrement())
+  id         Int                @id @default(autoincrement())
   name       String
-  kind       String
+  kind       String?
   gender     String?
-  birthPlace String
-  birthDate  String
+  birthPlace String?
+  birthDate  String?
   guardian   String?
   address    String?
-  contactId  Int
-  contact    Contact          @relation(fields: [contactId], references: [id])
+  contactId  Int?
+  contact    Contact?           @relation(fields: [contactId], references: [id], onDelete: Restrict)
+  importInfo StudentImportInfo?
   answers    Json
-  createdAt  DateTime         @default(now())
+  createdAt  DateTime           @default(now())
   passes     Pass[]
   bookings   Booking[]
+}
+
+// Source labels describe the old roster. They do not create passes or assignments.
+model StudentImportInfo {
+  studentId   Int     @id
+  student     Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  requestKey  String  @db.Uuid
+  rowNumber   Int
+  program     String?
+  groupName   String?
+  trainingDay String?
+  coach       String?
+  membership  String?
+
+  @@unique([requestKey, rowNumber])
 }
 
 model Plan {
@@ -76,6 +95,12 @@ model Plan {
   enabled      Boolean              @default(true)
   duration     Int?
   description  String               @default("")
+}
+
+// The program is the immutable service key shared by its package variants.
+model ServiceThumbnail {
+  program String @id
+  image   Bytes
 }
 
 model Pass {
@@ -100,45 +125,52 @@ model Pass {
 }
 
 model Lesson {
-  id              Int       @id @default(autoincrement())
+  id              Int        @id @default(autoincrement())
   program         String
   coach           String
-  instructor      Coach     @relation(fields: [coach], references: [name], onUpdate: Cascade)
-  location        String    @default("Kolam Renang Singampon")
-  duration        Int       @default(60)
-  groupName       String    @default("")
-  material        String    @default("")
-  notes           String    @default("")
-  reportVersion   Int       @default(0)
-  coachAttendance String    @default("scheduled")
+  coachId         Int?
+  instructor      Coach?     @relation(fields: [coachId], references: [id], onDelete: Restrict)
+  groupId         Int?
+  group           SwimGroup? @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  location        String     @default("Kolam Renang Singampon")
+  duration        Int        @default(60)
+  groupName       String     @default("")
+  material        String     @default("")
+  notes           String     @default("")
+  reportVersion   Int        @default(0)
+  coachAttendance String     @default("scheduled")
   date            String
   time            String
   capacity        Int
   bookings        Booking[]
 
-  @@unique([coach, date, time])
+  @@unique([coachId, date, time])
+  @@index([groupId])
 }
 
 model Booking {
-  confirmedAt DateTime?
-  confirmBy   DateTime?
-  replacesId  Int?            @unique
-  replaces    Booking?        @relation("MovedBooking", fields: [replacesId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  replacement Booking?        @relation("MovedBooking")
-  id          Int             @id @default(autoincrement())
-  lessonId    Int
-  lesson      Lesson          @relation(fields: [lessonId], references: [id])
-  studentId   Int
-  student     Student         @relation(fields: [studentId], references: [id])
-  passId      Int
-  pass        Pass            @relation(fields: [passId, studentId], references: [id, studentId])
-  status      String          @default("scheduled")
-  reportedAt  DateTime?
-  evaluation  SwimEvaluation?
-  progress    String          @default("")
-  charged     Boolean         @default(false)
-  version     Int             @default(0)
-  changes     Change[]
+  createdBy    Int?
+  reportAuthor AdminAccount?   @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  reminders    Reminder[]
+  confirmedAt  DateTime?
+  confirmBy    DateTime?
+  replacesId   Int?            @unique
+  replaces     Booking?        @relation("MovedBooking", fields: [replacesId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  replacement  Booking?        @relation("MovedBooking")
+  id           Int             @id @default(autoincrement())
+  lessonId     Int
+  lesson       Lesson          @relation(fields: [lessonId], references: [id])
+  studentId    Int
+  student      Student         @relation(fields: [studentId], references: [id])
+  passId       Int
+  pass         Pass            @relation(fields: [passId, studentId], references: [id, studentId])
+  status       String          @default("scheduled")
+  reportedAt   DateTime?
+  evaluation   SwimEvaluation?
+  progress     String          @default("")
+  charged      Boolean         @default(false)
+  version      Int             @default(0)
+  changes      Change[]
 
   @@unique([lessonId, studentId])
   @@index([confirmBy])
@@ -156,6 +188,8 @@ model Change {
 }
 
 model Coach {
+  groups        SwimGroup[]
+  payrolls      Payroll[]
   reservations  ServiceReservation[]
   accounts      AdminAccount[]
   id            Int                  @id @default(autoincrement())
@@ -174,6 +208,64 @@ model ClubSettings {
   reminderChannel String @default("dashboard")
   reminderDays    Int    @default(7)
   color           String @default("#3559cc")
+}
+
+model SwimGroup {
+  id          Int           @id @default(autoincrement())
+  name        String
+  program     String
+  location    String
+  coachId     Int?
+  instructor  Coach?        @relation(fields: [coachId], references: [id], onDelete: Restrict)
+  manualCoach String?
+  version     Int           @default(0)
+  members     GroupMember[]
+  lessons     Lesson[]
+
+  @@unique([program, name])
+}
+
+model GroupMember {
+  groupId   Int
+  studentId Int
+  group     SwimGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  student   Student   @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@id([groupId, studentId])
+}
+
+model Payroll {
+  id         Int      @id @default(autoincrement())
+  coachId    Int
+  instructor Coach    @relation(fields: [coachId], references: [id], onDelete: Restrict)
+  coachName  String
+  start      String
+  end        String
+  amount     Int
+  requestKey String   @unique
+  expense    Expense?
+
+  @@unique([coachId, start, end])
+}
+
+model Expense {
+  id        Int     @id @default(autoincrement())
+  date      String
+  payrollId Int     @unique
+  payroll   Payroll @relation(fields: [payrollId], references: [id], onDelete: Restrict)
+}
+
+model Reminder {
+  id        Int          @id @default(autoincrement())
+  accountId Int
+  account   AdminAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  bookingId Int
+  booking   Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  kind      String
+  sentAt    DateTime     @default(now())
+  readAt    DateTime?
+
+  @@unique([accountId, bookingId, kind])
 }
 
 model Invoice {

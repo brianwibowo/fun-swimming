@@ -91,22 +91,14 @@ async function coach({ page, step, fixture, press }) {
     name: "Kehadiran",
     exact: true,
   });
-  const student = detail
-    .locator("label")
-    .filter({
-      has: page.getByText("Murid", { exact: true }),
-    })
-    .getByRole("combobox");
-  const result = detail.getByLabel("Hasil latihan (Result)");
-  const exerciseField = detail.getByLabel("Latihan (Exercise)");
-  const targetField = detail.getByLabel("Target pertemuan berikutnya");
-  const skills = [
-    ["Adaptasi air dan pernapasan", "78"],
-    ["Mengapung dan meluncur", "0"],
-    ["Koordinasi gerak dasar", "42"],
-  ];
+  const student = detail.getByRole("combobox", { name: "Name", exact: true });
+  const result = detail.getByLabel("Result", { exact: true });
+  const exerciseField = detail.getByLabel("Exercise", { exact: true });
+  const publish = detail.getByRole("button", {
+    name: "Simpan & publikasikan",
+    exact: true,
+  });
   const exercise = "Meluncur dengan papan";
-  const target = "Meluncur tanpa papan";
   await step(
     "Pelatih menemukan kelas hari ini dan melihat absensi siswa",
     async () => {
@@ -122,7 +114,7 @@ async function coach({ page, step, fixture, press }) {
     },
   );
   await step(
-    "Pelatih mencatat hasil dan target dari pertemuan yang sama",
+    "Pelatih memeriksa identitas dan riwayat sebelum mengisi Daily Progress Report",
     async () => {
       await press(report);
       await student.waitFor();
@@ -132,17 +124,30 @@ async function coach({ page, step, fixture, press }) {
       ) {
         await student.selectOption({ label: fixture.childName });
       }
-      await detail
-        .getByText("Kehadiran murid · Hadir", { exact: true })
+      const form = detail.locator(".daily-report");
+      await form
+        .getByRole("heading", { name: "Daily Progress Report" })
         .waitFor();
+      await form.getByText(fixture.groupName, { exact: true }).waitFor();
+      await form.getByText("Pelatih Cempaka", { exact: true }).waitFor();
+      await form.getByText(fixture.parentName, { exact: true }).waitFor();
+      await form.getByText(/Bandung, 12 Apr 2017/).waitFor();
+      await form.getByText("Belum ada riwayat laporan sebelumnya.").waitFor();
+      assert.deepEqual(await form.getByRole("columnheader").allTextContents(), [
+        "NO",
+        "DATE",
+        "EXERCISE",
+        "RESULT",
+        "COACH",
+        "No",
+        "Date",
+        "Exercise",
+        "Result",
+      ]);
+      assert.equal(await form.getByRole("textbox").count(), 2);
+      assert.equal(await publish.isDisabled(), true);
       await exerciseField.fill(exercise);
       await result.fill(fixture.reportText);
-      await targetField.fill(target);
-      await press(
-        detail.getByText("Penilaian keterampilan (%)", { exact: true }),
-      );
-      for (const [skill, value] of skills)
-        await detail.getByLabel(skill, { exact: true }).fill(value);
       await detail
         .getByText("Perubahan belum disimpan.", { exact: true })
         .waitFor();
@@ -156,56 +161,42 @@ async function coach({ page, step, fixture, press }) {
       await press(report);
       assert.equal(await result.inputValue(), fixture.reportText);
       assert.equal(await exerciseField.inputValue(), exercise);
-      assert.equal(await targetField.inputValue(), target);
     },
   );
   const peer = (await student.locator("option").allTextContents()).find(
     (name) => name !== fixture.childName,
   );
-  if (peer) {
-    await step(
-      "Pelatih berpindah murid dan memeriksa draf sebelum menyimpan",
-      async () => {
-        await student.selectOption({ label: peer });
-        if (
-          (await student.locator("option:checked").innerText()) === peer &&
-          (await result.isVisible())
-        ) {
-          assert.notEqual(
-            await result.inputValue(),
-            fixture.reportText,
-            "Draf murid pertama terbawa ke murid kedua",
-          );
-        }
-        // Saving the peer must leave this student's draft in memory.
-        await press(
-          detail.getByRole("button", { name: "Simpan laporan", exact: true }),
-        );
-        await detail.getByText("Laporan tersimpan.", { exact: true }).waitFor();
-        await student.selectOption({ label: fixture.childName });
-        for (const [field, value] of [
-          [exerciseField, exercise],
-          [result, fixture.reportText],
-          [targetField, target],
-          ...skills.map(([name, value]) => [
-            detail.getByLabel(name, { exact: true }),
-            value,
-          ]),
-        ]) {
-          assert.equal(await field.inputValue(), value);
-        }
-      },
-    );
-  }
+  assert.ok(peer, "Sesi grup uji harus memiliki peserta kedua");
+  await step(
+    "Pelatih berpindah murid dan memeriksa draf sebelum menyimpan",
+    async () => {
+      await student.selectOption({ label: peer });
+      assert.equal(await student.locator("option:checked").innerText(), peer);
+      assert.equal(await result.inputValue(), "");
+      assert.equal(await exerciseField.inputValue(), "");
+      await exerciseField.fill("Mengapung");
+      await result.fill("Bisa mengapung selama lima detik.");
+      // Saving the peer must leave this student's draft in memory.
+      await press(publish);
+      await detail
+        .getByText("Laporan dipublikasikan.", { exact: true })
+        .waitFor();
+      await student.selectOption({ label: fixture.childName });
+      for (const [field, value] of [
+        [exerciseField, exercise],
+        [result, fixture.reportText],
+      ]) {
+        assert.equal(await field.inputValue(), value);
+      }
+    },
+  );
   await step(
     "Pelatih menyimpan evaluasi siswa dan mendapat konfirmasi",
     async () => {
-      await press(
-        detail.getByRole("button", { name: "Simpan laporan", exact: true }),
-      );
+      await press(publish);
       const feedback = page
         .getByRole("status")
-        .filter({ hasText: "Laporan tersimpan." });
+        .filter({ hasText: "Laporan dipublikasikan." });
       await checkSaveFeedback(feedback);
       await page.reload();
       assert.equal(
@@ -213,6 +204,9 @@ async function coach({ page, step, fixture, press }) {
         fixture.childName,
       );
       assert.equal(await result.inputValue(), fixture.reportText);
+      await detail
+        .getByText("Sudah dipublikasikan.", { exact: true })
+        .waitFor();
     },
   );
 }
@@ -227,7 +221,7 @@ async function review({ page, step, fixture, press }) {
     },
   );
   await step(
-    "Keluarga membaca hasil dan target yang ditulis pelatih",
+    "Keluarga membaca latihan dan hasil yang dipublikasikan pelatih",
     async () => {
       await press(
         page.getByRole("button", { name: "Riwayat & progres", exact: true }),
@@ -243,9 +237,10 @@ async function review({ page, step, fixture, press }) {
       await entry
         .getByText("Latihan · Meluncur dengan papan", { exact: true })
         .waitFor();
-      await entry
-        .getByText("Target berikutnya · Meluncur tanpa papan", { exact: true })
-        .waitFor();
+      assert.equal(
+        await reports.getByText("Bisa mengapung selama lima detik.").count(),
+        0,
+      );
       assert.equal(await reports.getByRole("article").count(), 1);
       await page
         .getByRole("button", { name: "Ekspor progres PDF", exact: true })

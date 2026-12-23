@@ -52,7 +52,73 @@ async function checkDrawer(page) {
   );
 }
 
+async function checkDirectory(admin, label, nameSelector) {
+  await admin.navigate(label);
+  const { page } = admin;
+  const table = page.locator(".table-scroll table").filter({
+    has: page.locator(nameSelector),
+  });
+  await table.waitFor();
+  for (const width of [360, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    const result = await table.evaluate((table, selector) => {
+      const wrap = table.closest(".table-scroll");
+      const headers = [...table.tHead.rows[0].cells];
+      const rows = [...table.tBodies[0].rows];
+      const bounds = (cell) => cell.getBoundingClientRect();
+      const aligned = () =>
+        rows.every((row) =>
+          headers.every((header, i) => {
+            const a = bounds(header);
+            const b = bounds(row.cells[i]);
+            return Math.abs(a.x - b.x) < 1 && Math.abs(a.width - b.width) < 1;
+          }),
+        );
+      // A name may wrap at a space. Its individual words must remain intact.
+      const words = document.createRange();
+      const names = [...table.querySelectorAll(selector)];
+      const readable =
+        names.length === rows.length &&
+        names.every((name) => {
+          const text = name.firstChild;
+          for (const word of text.data.matchAll(/\S+/g)) {
+            words.setStart(text, word.index);
+            words.setEnd(text, word.index + word[0].length);
+            if (words.getClientRects().length !== 1) return false;
+          }
+          return true;
+        });
+      const before = aligned();
+      const overflow = wrap.scrollWidth > wrap.clientWidth;
+      wrap.scrollLeft = wrap.scrollWidth;
+      const end = bounds(headers.at(-1));
+      const accessible =
+        (!overflow || wrap.scrollLeft > 0) &&
+        end.right <= bounds(wrap).right + 1 &&
+        end.left >= bounds(headers[0]).right - 1;
+      const after = aligned();
+      wrap.scrollLeft = 0;
+      return {
+        readable,
+        aligned: before && after,
+        accessible,
+        overflow,
+        pageFits: document.documentElement.scrollWidth <= innerWidth,
+      };
+    }, nameSelector);
+    const scope = label + " pada " + width + " px";
+    assert.ok(result.readable, scope + " memecah kata pada nama");
+    assert.ok(result.aligned, scope + " memiliki kolom yang tidak sejajar");
+    assert.ok(result.accessible, scope + " menyembunyikan kolom terakhir");
+    assert.ok(result.pageFits, scope + " membuat halaman melebar");
+    if (width <= 390) assert.ok(result.overflow, scope + " memampatkan tabel");
+    console.log(scope + " · nama, posisi kolom, dan gulir horizontal lulus.");
+  }
+}
+
 async function inspectMobile(admin, pelatih, siswa) {
+  await checkDirectory(admin, "Data Murid", ".student-cell b");
+  await checkDirectory(admin, "Data Pelatih", "td:first-child button.link");
   await admin.navigate("Keuangan");
   await pelatih.navigate("Jadwal & Sesi");
   for (const width of [390, 320]) {
@@ -69,6 +135,22 @@ async function inspectMobile(admin, pelatih, siswa) {
       .getByRole("button", { name: /^INV-FSC-/ })
       .first();
     const invoice = await tableAction(invoiceButton);
+    const amounts = await admin.page
+      .locator(".stat .metric-amount")
+      .evaluateAll((values) =>
+        values.map((value) => {
+          const text = document.createRange();
+          text.selectNodeContents(value);
+          return (
+            text.getClientRects().length === 1 &&
+            value.scrollWidth <= value.clientWidth
+          );
+        }),
+      );
+    assert.ok(
+      amounts.length && amounts.every(Boolean),
+      "Nominal keuangan terpotong pada " + width + " px",
+    );
     assert.equal(
       invoice.lines,
       1,
