@@ -1,0 +1,40 @@
+.admin-shell td .remove-row {
+  white-space: nowrap;
+}
+dialog:has(.roster-removal) {
+  width: min(94vw, 490px);
+}
+.roster-removal {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.removal-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--soft-surface);
+  margin-bottom: 14px;
+}
+.removal-target svg {
+  flex-shrink: 0;
+  color: var(--danger-text);
+}
+.roster-removal small {
+  margin-top: 3px;
+}
+.roster-removal p + p {
+  margin-top: 8px;
+}
+.restore-search {
+  width: 100%;
+  padding: 9px 12px;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+}
+.roster-removal .table-pagination {
+  padding-inline: 0;
+}

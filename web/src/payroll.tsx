@@ -112,7 +112,7 @@ export function PayrollSummary({
   return (
     <Panel
       title="Rekap penggajian"
-      action={shortButton("Tambah honor", () => open("new"))}
+      action={shortButton("Tambah honor", () => open("new"), "primary")}
     >
       <TableFilters
         hint="Cari pelatih"
@@ -147,7 +147,7 @@ export function PayrollSummary({
             <td>
               {p.expense
                 ? displayDate(p.expense.date)
-                : shortButton("Tandai dibayar", () => open(p))}
+                : shortButton("Tandai dibayar", () => open(p), "success")}
             </td>
           </tr>
         )}
@@ -164,6 +164,7 @@ export function PayrollSummary({
           ) : (
             <Form
               label="Catat pembayaran honor"
+              tone="success"
               submit={async (v) => {
                 await api("payrolls/" + dialog.id + "/pay", "PUT", {
                   date: v.date,

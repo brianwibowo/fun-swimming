@@ -128,6 +128,10 @@ module.exports = async function enroll({
     await dialog
       .getByLabel("Paket dari katalog")
       .selectOption({ label: "Kelas Grup Anak" });
+    assert.equal(
+      await dialog.getByLabel("Tagihan murid ini (Rp)").inputValue(),
+      "200.000",
+    );
     if (fixture.lessonDate)
       await dialog.getByLabel("Tanggal mulai").fill(fixture.lessonDate);
     await press(button(dialog, "Aktifkan paket"));

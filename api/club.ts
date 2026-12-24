@@ -17,6 +17,7 @@ import { Prisma } from "@prisma/client";
 import { confirmationDeadline, PassAccess } from "./pass-access";
 import { Db } from "./db";
 import { assignment, resolveCoach } from "./groups";
+import { checkPass, checkStudents } from "./removal";
 import { billFields, invoiceData } from "./operations";
 import {
   AdminGuard,
@@ -92,9 +93,10 @@ export const lessonView = {
           birthDate: true,
           gender: true,
           guardian: true,
+          removedAt: true,
         },
       },
-      pass: { select: { name: true, remaining: true, access: true } },
+      pass: { select: { name: true, remaining: true, access: true, removedAt: true } },
       replacement: { select: { lessonId: true } },
     },
   },
@@ -124,8 +126,7 @@ async function eligiblePass(
   passId: number,
   lesson: { program: string; date: string },
 ) {
-  await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${passId} FOR UPDATE`;
-  const pass = await tx.pass.findUniqueOrThrow({ where: { id: passId } });
+  const pass = await checkPass(tx, passId);
   if (pass.access !== "active")
     throw new ConflictException(
       "Aktifkan kembali paket sebelum menambah jadwal.",
@@ -181,6 +182,7 @@ export class ClubController {
           kind: true,
           guardian: true,
           createdAt: true,
+          removedAt: true,
           contact: { select: { phone: true } },
           importInfo: importInfoView,
         },
@@ -221,18 +223,27 @@ export class ClubController {
         include: { expense: true },
       }),
     ]);
+    const removedStudents = students.filter((s) => s.removedAt);
+    const removedIds = new Set(removedStudents.map((s) => s.id));
+    const hiddenPass = (p: (typeof passes)[number]) =>
+      p.removedAt !== null || removedIds.has(p.studentId);
     return {
       swimGroups,
       payrolls,
       demoPreview:
         process.env.NODE_ENV !== "production" &&
         process.env.FSC_DEMO_PREVIEW === "true",
-      students,
+      students: students.filter((s) => !s.removedAt),
       plans,
-      passes,
+      passes: passes.filter((p) => !hiddenPass(p)),
       lessons: lessons.map(lessonWithEvaluation),
       activities,
-      coaches,
+      coaches: coaches.filter((c) => !c.removedAt),
+      removed: {
+        students: removedStudents,
+        coaches: coaches.filter((c) => c.removedAt),
+        passes: passes.filter(hiddenPass),
+      },
       settings,
       invoices,
     };
@@ -262,7 +273,11 @@ export class ClubController {
         contactId: contact.id,
       };
       return id
-        ? tx.student.update({ where: { id }, data, select: { id: true } })
+        ? tx.student.update({
+            where: { id, removedAt: null },
+            data,
+            select: { id: true },
+          })
         : tx.student.create({ data, select: { id: true } });
     });
   }
@@ -279,7 +294,10 @@ export class ClubController {
           },
           orderBy: { accountId: "asc" },
         },
-        passes: { orderBy: { id: "desc" } },
+        passes: {
+          where: { removedAt: null, student: { removedAt: null } },
+          orderBy: { id: "desc" },
+        },
         bookings: {
           orderBy: { id: "desc" },
           include: {
@@ -306,12 +324,9 @@ export class ClubController {
     const plan = await this.db.plan.findUniqueOrThrow({
       where: { id: data.planId },
     });
-    await this.db.student.findUniqueOrThrow({
-      where: { id: data.studentId },
-      select: { id: true },
-    });
     return this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Student" WHERE id=${data.studentId} FOR UPDATE`;
+      await checkStudents(tx, [data.studentId]);
       if (data.requestKey) {
         const existing = await tx.pass.findUnique({
           where: { requestKey: data.requestKey },
@@ -492,6 +507,11 @@ export class ClubController {
           old.duration !== values.duration ||
           old.location !== values.location)
       ) {
+        // A previously unrecorded lesson can move from the past to a new date.
+        // Do not put a removed student or membership back on the agenda.
+        for (const b of old.bookings.sort((a, b) => a.passId - b.passId)) {
+          if (b.status === "scheduled") await checkPass(tx, b.passId);
+        }
         await tx.reminder.updateMany({
           where: {
             kind: "schedule",
@@ -584,10 +604,7 @@ export class ClubController {
         where: { id: targetId },
         include: { bookings: true },
       });
-      await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${source.passId} FOR UPDATE`;
-      const pass = await tx.pass.findUniqueOrThrow({
-        where: { id: source.passId },
-      });
+      const pass = await checkPass(tx, source.passId);
       if (
         pass.access !== "active" ||
         target.program !== pass.program ||

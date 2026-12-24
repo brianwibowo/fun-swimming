@@ -116,7 +116,12 @@ export function TableFilters({
           </button>
         )}
         {onExport && (
-          <button type="button" className="table-export" onClick={onExport}>
+          <button
+            type="button"
+            className="table-export"
+            data-tone="success"
+            onClick={onExport}
+          >
             <Download size={16} /> Ekspor CSV
           </button>
         )}

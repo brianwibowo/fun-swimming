@@ -71,6 +71,7 @@ textarea {
 .form-foot {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
   margin-top: 1.2rem;
 }
 @media (max-width: 640px) {
@@ -908,7 +909,18 @@ th {
   padding: 0;
 }
 .link:hover {
-  text-decoration: underline;
+  text-decoration-line: underline;
+}
+.student-cell b,
+table :is(.link, a[href]) {
+  color: inherit;
+  text-decoration: underline 1px var(--muted-foreground);
+  text-underline-offset: 3px;
+}
+.student-cell:is(:hover, :focus-visible) b,
+table :is(.link, a[href]):is(:hover, :focus-visible) {
+  color: var(--primary);
+  text-decoration-color: currentColor;
 }
 .invoice-number {
   white-space: nowrap;
@@ -1290,14 +1302,6 @@ th {
   gap: 8px;
   margin: 12px 0;
 }
-.invoice-print header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.invoice-print header > div {
-  text-align: right;
-}
 .fact-grid,
 .invoice-totals {
   display: grid;
@@ -1314,6 +1318,22 @@ th {
 .invoice-totals b {
   display: block;
   font-size: 15px;
+}
+@media screen and (max-width: 560px) {
+  .invoice-totals {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .invoice-totals > span {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .invoice-totals b {
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
 }
 .long-text,
 .progress-print p {
@@ -1426,10 +1446,14 @@ th {
   min-width: 0;
   background: var(--soft-surface);
 }
-.table-search:focus-within {
+:is(.table-search, .catalog-search, .billing-search):has(input:focus) {
+  border-color: transparent;
   outline: 2px solid var(--primary);
-  outline-offset: 1px;
+  outline-offset: -1px;
   background: var(--card);
+}
+.shell :is(.table-search, .catalog-search, .billing-search) input:focus-visible {
+  outline: none;
 }
 .table-search svg,
 .filter-chip svg {
@@ -1460,8 +1484,7 @@ th {
 .table-export {
   margin-left: auto;
 }
-.table-filter-toggle:hover,
-.table-export:hover {
+.table-filter-toggle:hover {
   background: var(--hover-surface);
 }
 .table-filter-toggle[aria-expanded="true"] {
@@ -1806,7 +1829,7 @@ th {
     --warning-text: #efd49b;
   }
   .dark .shell {
-    --primary: color-mix(in srgb, var(--club-color, #7999ed), white 50%);
+    --primary: color-mix(in srgb, var(--club-color, #2459ce), white 50%);
   }
 }
 /* Shared navigation surfaces for all signed-in roles. */
@@ -1968,24 +1991,8 @@ th {
 /* Member and coaching workspaces */
 .role-stack, .family-view { display:grid; gap:14px; }
 .role-stack > .panel, .family-view > .panel, .role-stack .stats { margin:0; }
-.role-welcome { padding:18px 22px; display:flex; align-items:center; justify-content:space-between; gap:16px; }
-.role-welcome small,.member-card small,.service-card > small { font-weight:800; text-transform:uppercase; letter-spacing:.09em; font-size:10px; }
-.role-welcome small,.service-card > small {color:var(--primary);}
-.role-welcome h2 {font-size:22px; margin:5px 0;}
-.role-welcome p,.catalog-intro p {color:var(--muted-foreground);margin:0;}
-.role-welcome .avatar {width:46px;height:46px;}
-.member-card { position:relative;isolation:isolate;overflow:hidden;border-radius:14px;padding:20px 22px 16px;background:linear-gradient(110deg,#233c89,#3559c6 61%,#627fd7);color:white; }
-.member-card:before,.member-card:after {content:"";position:absolute;z-index:-1;border:1px solid #ffffff26;border-radius:50%;width:200px;height:200px;right:-52px;top:-110px;box-shadow:0 0 0 24px #ffffff08,0 0 0 48px #ffffff05;}
-.member-card:after {width:86px;height:86px;top:auto;right:30px;bottom:-55px;}
-.member-card header,.member-card footer,.member-fields {display:flex;align-items:center;justify-content:space-between;gap:18px;}
-.member-card header {margin-bottom:15px;}
-.member-card header img {width:82px;height:58px;object-fit:contain;background:white;border-radius:8px;}
-.member-card header span {text-transform:uppercase;font-size:10px;font-weight:800;border:1px solid #ffffff59;border-radius:24px;padding:6px 10px;}
-.member-card small {color:#e4ebff;}
-.member-card h2 {font-size:clamp(22px,3vw,32px);color:white;margin:3px 0 12px;}
-.member-fields {justify-content:flex-start;gap:36px;}
-.member-fields strong {font-size:13px;}
-.member-card footer {margin-top:14px;border-top:1px solid #ffffff32;padding-top:10px;font-size:10px;}
+.service-card > small { color:var(--primary); font-weight:800; text-transform:uppercase; letter-spacing:.09em; font-size:10px; }
+.catalog-intro p {color:var(--muted-foreground);margin:0;}
 .portal-list {padding:12px 17px;display:grid;gap:10px;overflow-wrap:anywhere;}
 .portal-list > :is(div,article) + :is(div,article) {border-top:1px solid var(--border);padding-top:10px;}
 .portal-list p,.calendar-sessions p,.service-card p {color:var(--muted-foreground);font-size:13px;margin:5px 0;}
@@ -2021,23 +2028,36 @@ th {
 .month-grid button[aria-pressed=true] {border-color:var(--primary);background:var(--accent);}
 .month-grid button small {color:var(--primary);font-size:10px;}
 .calendar-sessions {padding:10px 16px 16px;border-top:1px solid var(--border);}
-@media(max-width:600px){.role-welcome,.member-card {padding:15px;}.member-fields {gap:16px;}.month-grid {gap:2px;padding:6px;}.month-grid button {padding:4px;min-height:39px;}.member-card footer {align-items:flex-start;}}
+.calendar-sessions .lesson-row {
+  margin-top: 8px;
+  padding: 9px 12px;
+  gap: 9px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+}
+.calendar-sessions .lesson-row:is(:hover, :focus-visible, :active) {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--control-border));
+  background: var(--hover-surface);
+}
+.calendar-sessions .row-main {
+  overflow-wrap: anywhere;
+}
+.calendar-sessions .badge {
+  white-space: nowrap;
+}
+@media(max-width:600px){.month-grid {gap:2px;padding:6px;}.month-grid button {padding:4px;min-height:39px;}}
 @media print {
  .shell:has(.family-view) {display:block;max-width:none;padding:0;}
  .shell:has(.family-view) :is(aside,.topbar,.heading,.menu-scrim,button,form,select) {display:none!important;}
  .family-view {display:block;color:#111;}
  .family-view .dashboard-panels {display:block;}
  .family-view .panel {break-inside:avoid;margin:10px 0;}
- .family-view .member-card {color:#111;background:white;border:1px solid #aaa;}
- .family-view .member-card :is(small,h2) {color:#111;}
 }
 
 .metric-details { margin-inline-start: auto; flex-shrink: 0; }
 
 .family-attendance {display:grid;gap:12px;min-width:0;}
 .family-attendance > .panel {margin:0;}
-.member-fields > div {display:grid;gap:3px;}
-.member-fields {flex-wrap:wrap;}
 .dashboard-agenda .dashboard-panels {align-items:stretch;}
 .attendance-track {height:85px;width:min(72%,32px);border:none;background:transparent;}
 .attendance-track i {background:color-mix(in srgb,var(--primary) 24%,var(--card));border-radius:4px 4px 0 0;}

@@ -67,7 +67,12 @@ export function StudentImport({ reload }: ImportProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" className="secondary" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="secondary"
+        data-tone="accent"
+        onClick={() => setOpen(true)}
+      >
         <Upload size={16} /> Import Data
       </button>
       {open && <ImportDialog reload={reload} close={() => setOpen(false)} />}
@@ -165,6 +170,7 @@ function ImportDialog({ reload, close }: ImportProps & { close: () => void }) {
               </label>
               <button
                 className="secondary"
+                data-tone="success"
                 onClick={() =>
                   exportCsv("template-murid", Object.values(importColumns), [])
                 }
@@ -262,7 +268,11 @@ function ImportDialog({ reload, close }: ImportProps & { close: () => void }) {
           </>
         )}
         <div className="import-actions">
-          <button className="secondary" onClick={close} disabled={busy}>
+          <button
+            className={complete ? "primary" : "secondary"}
+            onClick={close}
+            disabled={busy}
+          >
             {complete ? "Selesai" : "Batal"}
           </button>
           {preview && !complete && (

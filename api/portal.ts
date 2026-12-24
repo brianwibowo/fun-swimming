@@ -55,7 +55,9 @@ export class PortalController {
         plans: await plans,
         lessons: (
           await this.db.lesson.findMany({
-            where: { instructor: { id: coachId!, active: true } },
+            where: {
+              instructor: { id: coachId!, active: true, removedAt: null },
+            },
             include: lessonView,
             orderBy: [{ date: "desc" }, { time: "asc" }],
           })
@@ -63,17 +65,19 @@ export class PortalController {
       };
     if (role !== "student") throw new ForbiddenException();
     const students = await this.db.student.findMany({
-      where: { accounts: { some: { accountId: id } } },
+      where: { removedAt: null, accounts: { some: { accountId: id } } },
       orderBy: { name: "asc" },
       select: {
         id: true,
         name: true,
         createdAt: true,
         passes: {
+          where: { removedAt: null },
           orderBy: { id: "desc" },
           select: {
             id: true,
             name: true,
+            program: true,
             credits: true,
             remaining: true,
             start: true,
@@ -151,7 +155,11 @@ export class PortalController {
     if (req.account.role !== "student") throw new ForbiddenException();
     const where = {
       id,
-      student: { accounts: { some: { accountId: req.account.id } } },
+      student: {
+        removedAt: null,
+        accounts: { some: { accountId: req.account.id } },
+      },
+      pass: { removedAt: null },
     };
     return this.db.$transaction(async (tx) => {
       const origin = await tx.booking.findFirstOrThrow({
@@ -204,7 +212,7 @@ export class PortalController {
       await tx.$queryRaw`SELECT id FROM "Lesson" WHERE id=${booking.lessonId} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${booking.passId} FOR UPDATE`;
       const b = await tx.booking.findUniqueOrThrow({
-        where: { id },
+        where: { id, pass: { removedAt: null }, student: { removedAt: null } },
         include: { pass: true },
       });
       if (b.confirmedAt) return { ok: true };

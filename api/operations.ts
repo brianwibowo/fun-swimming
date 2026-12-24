@@ -30,6 +30,7 @@ import {
   checkInstructor,
 } from "./auth";
 import { Db } from "./db";
+import { checkCoach, checkPass, checkStudents } from "./removal";
 
 const note = z.string().trim().max(3000);
 const coachFields = z.object({
@@ -92,7 +93,10 @@ export class OperationsController {
   ) {
     const data = coachFields.parse(body);
     return this.db.$transaction(async (tx) => {
-      const coach = await tx.coach.update({ where: { id }, data });
+      const coach = await tx.coach.update({
+        where: { id, removedAt: null },
+        data,
+      });
       await tx.lesson.updateMany({
         where: { coachId: id, reportVersion: 0 },
         data: { coach: coach.name },
@@ -295,13 +299,15 @@ export class OperationsController {
       const plan = await tx.plan.findUniqueOrThrow({
         where: { id: v.planId, enabled: true },
       });
-      const coach = v.coachId
-        ? await tx.coach.findUniqueOrThrow({
-            where: { id: v.coachId, active: true },
-          })
-        : null;
+      const coach = v.coachId ? await checkCoach(tx, v.coachId) : null;
+      if (coach && !coach.active)
+        throw new ConflictException("Pelatih sudah nonaktif.");
+      if (v.studentId) await checkStudents(tx, [v.studentId]);
       const student = v.studentId
-        ? await tx.student.findUniqueOrThrow({ where: { id: v.studentId } })
+        ? await tx.student.findUniqueOrThrow({
+            where: { id: v.studentId },
+            select: { id: true, name: true },
+          })
         : null;
       const reservation = {
         name: student?.name ?? v.name,
@@ -338,7 +344,7 @@ export class OperationsController {
           requestKey: v.requestKey,
           pass: pass ? { connect: { id: pass.id } } : undefined,
           reservation: {
-            create: { ...reservation, planId: plan.id, coachId: coach?.id },
+            create: { ...reservation, planId: plan.id, coachId: v.coachId },
           },
           amount: v.amount,
           issued: today,
@@ -370,7 +376,7 @@ export class OperationsController {
         return { id: pass.id };
       }
       const r = i.reservation;
-      await tx.student.findUniqueOrThrow({ where: { id: studentId } });
+      await checkStudents(tx, [studentId]);
       const pass = await tx.pass.create({
         data: {
           studentId,
@@ -392,7 +398,10 @@ export class OperationsController {
   }
   @Post("invoices") invoice(@Body() body: unknown) {
     const { passId, ...bill } = billFields.extend({ passId: id }).parse(body);
-    return this.db.invoice.create({ data: { passId, ...invoiceData(bill) } });
+    return this.db.$transaction(async (tx) => {
+      await checkPass(tx, passId);
+      return tx.invoice.create({ data: { passId, ...invoiceData(bill) } });
+    });
   }
   @Put("invoices/:id/cancel") cancel(
     @Param("id", ParseIntPipe) invoiceId: number,

@@ -124,7 +124,13 @@ async function checkDuplicates(
   rows: PreviewRow[],
 ) {
   const students = await db.student.findMany({
-    select: { id: true, name: true, guardian: true, birthDate: true },
+    select: {
+      id: true,
+      name: true,
+      guardian: true,
+      birthDate: true,
+      removedAt: true,
+    },
     orderBy: { id: "asc" },
   });
   const names = new Map<string, string[]>();
@@ -136,7 +142,9 @@ async function checkDuplicates(
   for (const s of students)
     add(
       s.name,
-      ["#" + s.id, s.guardian, s.birthDate].filter(Boolean).join(" · "),
+      ["#" + s.id, s.guardian, s.birthDate, s.removedAt && "Dihapus"]
+        .filter(Boolean)
+        .join(" · "),
     );
   for (const row of rows)
     if (row.values.name) add(row.values.name, "Baris " + row.number);

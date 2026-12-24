@@ -7,6 +7,7 @@ import {
   OnModuleInit,
 } from "@nestjs/common";
 import { Db } from "./db";
+import { checkPass } from "./removal";
 import { dayInJakarta, endDate } from "../shared/workflow";
 
 export function confirmationDeadline(l: {
@@ -41,6 +42,8 @@ export class PassAccess implements OnModuleInit, OnModuleDestroy {
       const due = await this.db.booking.findMany({
         where: {
           status: "scheduled",
+          pass: { removedAt: null },
+          student: { removedAt: null },
           confirmedAt: null,
           confirmBy: { lte: new Date() },
         },
@@ -53,7 +56,11 @@ export class PassAccess implements OnModuleInit, OnModuleDestroy {
           await tx.$queryRaw`SELECT id FROM "Lesson" WHERE id=${b.lessonId} FOR UPDATE`;
           await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${b.passId} FOR UPDATE`;
           const current = await tx.booking.findUnique({
-            where: { id: b.id },
+            where: {
+              id: b.id,
+              pass: { removedAt: null },
+              student: { removedAt: null },
+            },
             include: { pass: true },
           });
           if (
@@ -97,8 +104,7 @@ export class PassAccess implements OnModuleInit, OnModuleDestroy {
   }
   async change(passId: number, access: "active" | "frozen", newEnd?: string) {
     return this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${passId} FOR UPDATE`;
-      const p = await tx.pass.findUniqueOrThrow({ where: { id: passId } });
+      const p = await checkPass(tx, passId);
       if (p.access === access) return p;
       const today = dayInJakarta();
       if (access === "frozen") {

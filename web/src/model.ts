@@ -14,6 +14,7 @@ export type Session = Pick<InternalUser, "id" | "name" | "email" | "role"> & {
 };
 import type { Status } from "../../shared/workflow";
 export type Student = {
+  removedAt: string | null;
   createdAt: string;
   id: number;
   name: string;
@@ -41,6 +42,7 @@ export type Plan = {
   capacity: number;
 };
 export type Pass = {
+  removedAt: string | null;
   access: "active" | "frozen" | "expired";
   id: number;
   name: string;
@@ -66,12 +68,13 @@ export type Booking = {
   version: number;
   student: {
     name: string;
+    removedAt: string | null;
     birthPlace: string | null;
     birthDate: string | null;
     gender: string | null;
     guardian: string | null;
   };
-  pass: { name: string; remaining: number; access: Pass["access"] };
+  pass: Pick<Pass, "name" | "remaining" | "access" | "removedAt">;
 };
 export type SwimGroup = {
   id: number;
@@ -117,6 +120,7 @@ export function lessonReportStatus(lesson: Lesson) {
   return published === present.length ? "Tersimpan" : "Sebagian";
 }
 export type Coach = {
+  removedAt: string | null;
   id: number;
   name: string;
   license: string;
@@ -163,6 +167,7 @@ export type Invoice = {
   payments: Payment[];
 };
 export type Desk = {
+  removed: { students: Student[]; passes: Pass[]; coaches: Coach[] };
   swimGroups: SwimGroup[];
   payrolls: Payroll[];
   demoPreview: boolean;
@@ -225,14 +230,30 @@ export async function api<T>(
   }
   return res.json();
 }
-export const rupiah = (n: number) =>
-  new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    maximumFractionDigits: 0,
-  }).format(n);
+const currency = new Intl.NumberFormat("id-ID", {
+  style: "currency",
+  currency: "IDR",
+  maximumFractionDigits: 0,
+});
+const date = new Intl.DateTimeFormat("id-ID", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
+const yearInJakarta = new Intl.DateTimeFormat("id-ID", {
+  year: "numeric",
+  timeZone: "Asia/Jakarta",
+});
+export const rupiah = (n: number) => currency.format(n);
 export const displayDate = (s: string) =>
-  new Intl.DateTimeFormat("id-ID", {
-    dateStyle: "medium",
-    timeZone: "UTC",
-  }).format(new Date(s + "T00:00:00Z"));
+  date.format(new Date(s + "T00:00:00Z"));
+export function memberNumber(student: Pick<Student, "id" | "createdAt">) {
+  const year = yearInJakarta.format(new Date(student.createdAt));
+  return "FSC-" + year + "-" + String(student.id).padStart(4, "0");
+}
+export function defaultBillAmount(plan: Pick<Pass, "program" | "price">) {
+  return ["Privat Silver", "Privat Bronze", "Ekstrakurikuler"].includes(
+    plan.program,
+  )
+    ? undefined
+    : plan.price;
+}

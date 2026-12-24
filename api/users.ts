@@ -23,6 +23,7 @@ import {
   UserManagementGuard,
 } from "./auth";
 import { Db } from "./db";
+import { checkCoach, checkStudents } from "./removal";
 import { roleInput } from "../shared/workflow";
 import { hashPassword } from "./password";
 
@@ -58,32 +59,29 @@ export class UsersController {
       createUser.parse(body);
     if (
       (role === "coach") !== !!coachId ||
-      (role === "student") !== (studentIds.length > 0) ||
+      (role === "student") !== studentIds.length > 0 ||
       new Set(studentIds).size !== studentIds.length
     )
       throw new BadRequestException("Pilih profil yang sesuai dengan peran.");
-    if (
-      coachId &&
-      !(await this.db.coach.count({ where: { id: coachId, active: true } }))
-    )
-      throw new BadRequestException("Pilih pelatih aktif.");
-    if (
-      studentIds.length &&
-      (await this.db.student.count({ where: { id: { in: studentIds } } })) !==
-        studentIds.length
-    )
-      throw new BadRequestException("Murid tidak ditemukan.");
+    const passwordHash = await hashPassword(password);
     try {
-      return await this.db.adminAccount.create({
-        data: {
-          name,
-          email,
-          role,
-          coachId,
-          students: { create: studentIds.map((studentId) => ({ studentId })) },
-          passwordHash: await hashPassword(password),
-        },
-        select: role === "student" ? managedAccountFields : accountFields,
+      return await this.db.$transaction(async (tx) => {
+        if (coachId && !(await checkCoach(tx, coachId)).active)
+          throw new BadRequestException("Pilih pelatih aktif.");
+        await checkStudents(tx, studentIds);
+        return tx.adminAccount.create({
+          data: {
+            name,
+            email,
+            role,
+            coachId,
+            students: {
+              create: studentIds.map((studentId) => ({ studentId })),
+            },
+            passwordHash,
+          },
+          select: role === "student" ? managedAccountFields : accountFields,
+        });
       });
     } catch (error) {
       if (
@@ -103,31 +101,45 @@ export class UsersController {
       throw new BadRequestException(
         "Gunakan Akun saya untuk mengubah profil sendiri. Akun admin utama dilindungi.",
       );
-    const { name: displayName, active, studentIds, previousStudentIds } = z
+    const {
+      name: displayName,
+      active,
+      password,
+      studentIds,
+      previousStudentIds,
+    } = z
       .object({
         name,
         active: z.boolean(),
+        password: newPassword.or(z.literal("")).optional(),
         studentIds: profileIds.min(1).optional(),
         previousStudentIds: profileIds.optional(),
       })
       .parse(body);
+    const passwordHash = password ? await hashPassword(password) : undefined;
+    const revokeAccess = !active || !!passwordHash;
     return this.db.$transaction(async (tx) => {
       const user = await tx.adminAccount.update({
         where: { id },
         data: {
           name: displayName,
           active,
-          ...(!active && { recoveryDigest: null, recoveryUntil: null }),
+          ...(passwordHash && { passwordHash }),
+          ...(revokeAccess && { recoveryDigest: null, recoveryUntil: null }),
         },
         select: managedAccountFields,
       });
+      const linked = user.students.map((s) => s.studentId);
+      if (active && user.coachId) await checkCoach(tx, user.coachId);
+      if (active && !studentIds) await checkStudents(tx, linked);
       if (studentIds) {
         if (
           user.role !== "student" ||
           new Set(studentIds).size !== studentIds.length
         )
-          throw new BadRequestException("Pilih profil yang sesuai dengan peran.");
-        const linked = user.students.map((s) => s.studentId);
+          throw new BadRequestException(
+            "Pilih profil yang sesuai dengan peran.",
+          );
         if (
           previousStudentIds &&
           !sameProfiles(linked, previousStudentIds) &&
@@ -136,11 +148,10 @@ export class UsersController {
           throw new ConflictException(
             "Tautan siswa telah berubah. Muat ulang daftar pengguna.",
           );
-        const count = await tx.student.count({
-          where: { id: { in: studentIds } },
-        });
-        if (count !== studentIds.length)
-          throw new BadRequestException("Murid tidak ditemukan.");
+        await checkStudents(
+          tx,
+          active ? studentIds : studentIds.filter((id) => !linked.includes(id)),
+        );
         await tx.accountStudent.deleteMany({
           where: { accountId: id, studentId: { notIn: studentIds } },
         });
@@ -152,7 +163,8 @@ export class UsersController {
           .sort((a, b) => a - b)
           .map((studentId) => ({ studentId }));
       }
-      if (!active) await tx.adminSession.deleteMany({ where: { adminId: id } });
+      if (revokeAccess)
+        await tx.adminSession.deleteMany({ where: { adminId: id } });
       return user;
     });
   }

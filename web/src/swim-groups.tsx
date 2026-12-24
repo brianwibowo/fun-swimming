@@ -170,6 +170,7 @@ function GroupEditor({
           <button
             type="button"
             className="secondary"
+            data-tone="accent"
             disabled={!selected}
             onClick={() => {
               setMembers([Number(selected), ...members]);
@@ -194,6 +195,7 @@ function GroupEditor({
                 <button
                   type="button"
                   className="link"
+                  data-tone="danger"
                   aria-label={"Keluarkan " + s.name}
                   data-changes-form
                   onClick={() =>
@@ -233,7 +235,7 @@ export function SwimGroups({
   return (
     <Panel
       title="Grup latihan"
-      action={shortButton("Tambah grup", () => edit("new"))}
+      action={shortButton("Tambah grup", () => edit("new"), "primary")}
     >
       <TableFilters
         hint="Cari grup, kategori, pelatih, atau lokasi"
@@ -268,7 +270,7 @@ export function SwimGroups({
             </td>
             <td>{g.location}</td>
             <td>{g.members.length} murid</td>
-            <td>{shortButton("Kelola grup", () => edit(g))}</td>
+            <td>{shortButton("Kelola grup", () => edit(g), "accent")}</td>
           </tr>
         )}
       </Table>

@@ -132,7 +132,9 @@ export function ProgressReview({
             <td>{b.progress || "—"}</td>
             <td>{b.evaluation.next || "—"}</td>
             {openReport && (
-              <td>{shortButton("Buka sesi", () => openReport(l.id, b.id))}</td>
+              <td>
+                {shortButton("Buka sesi", () => openReport(l.id, b.id), "accent")}
+              </td>
             )}
           </tr>
         )}

@@ -97,6 +97,7 @@ export function Dialog({
             <button
               type="button"
               className="primary"
+            data-tone="danger"
               onClick={() => {
                 changedForm.current = null;
                 setDiscardAction(null);

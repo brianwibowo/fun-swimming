@@ -1,5 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { Eye, EyeOff, LockKeyhole, ArrowLeft, LifeBuoy } from "lucide-react";
+import {
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  LifeBuoy,
+  LockKeyhole,
+  LogOut,
+} from "lucide-react";
 import { LogoutDialog } from "./profile-menu";
 import { api } from "./model";
 import { minPasswordLength } from "../../shared/workflow";
@@ -10,11 +17,13 @@ export function PasswordInput({
   label,
   autoComplete,
   minLength,
+  autoFocus,
 }: {
   name: string;
   label: string;
   autoComplete: string;
   minLength?: number;
+  autoFocus?: boolean;
 }) {
   const [visible, setVisible] = useState(false);
   return (
@@ -26,6 +35,7 @@ export function PasswordInput({
           type={visible ? "text" : "password"}
           name={name}
           autoComplete={autoComplete}
+          autoFocus={autoFocus}
           minLength={minLength}
           maxLength={256}
           required
@@ -42,6 +52,27 @@ export function PasswordInput({
         </button>
       </div>
     </div>
+  );
+}
+export function NewPasswordFields({ autoFocus }: { autoFocus?: boolean }) {
+  return (
+    <>
+      <PasswordInput
+        name="password"
+        label="Kata sandi baru"
+        autoComplete="new-password"
+        autoFocus={autoFocus}
+        minLength={minPasswordLength}
+      />
+      <small className="password-hint">
+        Minimal {minPasswordLength} karakter.
+      </small>
+      <PasswordInput
+        name="confirm"
+        label="Konfirmasi kata sandi baru"
+        autoComplete="new-password"
+      />
+    </>
   );
 }
 function CredentialsForm({
@@ -111,23 +142,14 @@ function CredentialsForm({
           autoComplete="current-password"
         />
       )}
-      <PasswordInput
-        name="password"
-        label={mode === "login" ? "Kata sandi" : "Kata sandi baru"}
-        autoComplete={mode === "login" ? "current-password" : "new-password"}
-        minLength={mode === "login" ? undefined : minPasswordLength}
-      />
-      {mode !== "login" && (
-        <>
-          <small className="password-hint">
-            Minimal {minPasswordLength} karakter.
-          </small>
-          <PasswordInput
-            name="confirm"
-            label="Konfirmasi kata sandi baru"
-            autoComplete="new-password"
-          />
-        </>
+      {mode === "login" ? (
+        <PasswordInput
+          name="password"
+          label="Kata sandi"
+          autoComplete="current-password"
+        />
+      ) : (
+        <NewPasswordFields />
       )}
       {error && (
         <p className="error" role="alert">
@@ -277,10 +299,20 @@ export function AccountAccess({
         </>
       ) : (
         <div className="toolbar">
-          <button className="secondary" onClick={() => setChange(true)}>
+          <button
+            className="secondary"
+            data-tone="accent"
+            onClick={() => setChange(true)}
+          >
+            <LockKeyhole size={15} aria-hidden="true" />
             Ganti kata sandi
           </button>
-          <button className="secondary" onClick={() => setConfirmLogout(true)}>
+          <button
+            className="secondary"
+            data-tone="danger"
+            onClick={() => setConfirmLogout(true)}
+          >
+            <LogOut size={15} aria-hidden="true" />
             Keluar
           </button>
         </div>

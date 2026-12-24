@@ -23,6 +23,7 @@ import { OperationsController } from "./operations";
 import { PortalController } from "./portal";
 import { PassAccess } from "./pass-access";
 import { ClubController } from "./club";
+import { RemovalController } from "./removal";
 
 @Catch(ZodError, Prisma.PrismaClientKnownRequestError)
 class InputErrors implements ExceptionFilter {
@@ -58,6 +59,7 @@ class InputErrors implements ExceptionFilter {
 }
 @Module({
   controllers: [
+    RemovalController,
     ServiceThumbnailsController,
     StudentImportController,
     PayrollController,

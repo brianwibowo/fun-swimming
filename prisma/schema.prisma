@@ -49,6 +49,7 @@ model Contact {
 }
 
 model Student {
+  removedAt  DateTime?
   groups     GroupMember[]
   accounts   AccountStudent[]
   id         Int                @id @default(autoincrement())
@@ -104,6 +105,7 @@ model ServiceThumbnail {
 }
 
 model Pass {
+  removedAt  DateTime?
   access     String    @default("active")
   blockedOn  String?
   id         Int       @id @default(autoincrement())
@@ -188,6 +190,7 @@ model Change {
 }
 
 model Coach {
+  removedAt     DateTime?
   groups        SwimGroup[]
   payrolls      Payroll[]
   reservations  ServiceReservation[]

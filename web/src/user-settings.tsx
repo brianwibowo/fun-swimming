@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { LockKeyhole } from "lucide-react";
 import { minPasswordLength, roles, type Role } from "../../shared/workflow";
-import { AccountAccess, PasswordInput } from "./access";
+import { AccountAccess, NewPasswordFields, PasswordInput } from "./access";
 import { Panel, Table, shortButton } from "./club-view";
 import { Form, Field } from "./forms";
 import { api, type Desk, type InternalUser, type Session } from "./model";
@@ -15,9 +16,11 @@ export function UserEditor({
   desk: Desk;
   item?: InternalUser;
   student?: Desk["students"][number];
-  saved: (user: InternalUser) => void;
+  saved: (user: InternalUser, passwordChanged: boolean) => void;
 }) {
   const [role, setRole] = useState<Role>(item?.role ?? "student");
+  const [changePassword, setChangePassword] = useState(false);
+  const [mismatch, setMismatch] = useState(false);
   const [studentIds, setStudentIds] = useState<number[]>(
     student
       ? [student.id]
@@ -38,10 +41,15 @@ export function UserEditor({
             : "Tambah pengguna"
       }
       submit={async (v) => {
+        if (changePassword && v.password !== v.confirm) {
+          setMismatch(true);
+          return;
+        }
         const result = item
           ? await api<InternalUser>("users/" + item.id, "PUT", {
               name: v.name,
               active: v.status === "active",
+              ...(changePassword && { password: v.password }),
               ...(linksChanged && {
                 studentIds,
                 previousStudentIds: previousIds,
@@ -55,7 +63,7 @@ export function UserEditor({
               coachId: role === "coach" ? Number(v.coach) : undefined,
               studentIds: role === "student" ? studentIds : [],
             });
-        saved(result);
+        saved(result, changePassword);
       }}
     >
       <Field label="Nama lengkap">
@@ -157,11 +165,12 @@ export function UserEditor({
           </Field>
           {studentIds.length > 0 && (
             <div className="table-filter-summary">
-              {desk.students
+              {[...desk.students, ...(desk.removed?.students ?? [])]
                 .filter((s) => studentIds.includes(s.id))
                 .map((s) => (
                   <button
                     className="filter-chip"
+                    data-tone="danger"
                     type="button"
                     key={s.id}
                     aria-label={"Lepas profil " + s.name + " #" + s.id}
@@ -169,12 +178,42 @@ export function UserEditor({
                       setStudentIds(studentIds.filter((id) => id !== s.id))
                     }
                   >
-                    {s.name} · #{s.id} ×
+                    {s.name} · #{s.id}{s.removedAt ? " (dihapus)" : ""} ×
                   </button>
                 ))}
             </div>
           )}
         </>
+      )}
+      {item && (
+        <div className="account-access" onInput={() => setMismatch(false)}>
+          {changePassword && (
+            <>
+              <p>
+                Setelah disimpan, pengguna perlu masuk lagi di semua perangkat.
+              </p>
+              <NewPasswordFields autoFocus />
+              {mismatch && (
+                <p className="error" role="alert">
+                  Konfirmasi kata sandi belum sama.
+                </p>
+              )}
+            </>
+          )}
+          <button
+            type="button"
+            className={changePassword ? "access-link" : "secondary"}
+            data-tone={changePassword ? undefined : "accent"}
+            aria-expanded={changePassword}
+            onClick={() => {
+              setMismatch(false);
+              setChangePassword(!changePassword);
+            }}
+          >
+            {!changePassword && <LockKeyhole size={15} />}
+            {changePassword ? "Batal ganti kata sandi" : "Ganti kata sandi"}
+          </button>
+        </div>
       )}
     </Form>
   );
@@ -238,8 +277,10 @@ function Users({
           {error ? (
             <>
               <p role="alert">{error}</p>
-              {shortButton("Coba lagi", () =>
-                setRetry((attempt) => attempt + 1),
+              {shortButton(
+                "Coba lagi",
+                () => setRetry((attempt) => attempt + 1),
+                "accent",
               )}
             </>
           ) : (
@@ -259,7 +300,7 @@ function Users({
           <UserEditor
             desk={desk}
             item={item}
-            saved={(result) => {
+            saved={(result, passwordChanged) => {
               setUsers((old) =>
                 item
                   ? old!.map((u) => (u.id === result.id ? result : u))
@@ -267,9 +308,11 @@ function Users({
               );
               edit(null);
               notify(
-                item
-                  ? "Perubahan pengguna tersimpan."
-                  : "Pengguna ditambahkan.",
+                passwordChanged
+                  ? "Kata sandi diganti. Semua sesi pengguna ini telah diakhiri."
+                  : item
+                    ? "Perubahan pengguna tersimpan."
+                    : "Pengguna ditambahkan.",
               );
             }}
           />
@@ -285,7 +328,7 @@ function Users({
   return (
     <Panel
       title="Manajemen pengguna"
-      action={shortButton("Tambah pengguna", () => edit("new"))}
+      action={shortButton("Tambah pengguna", () => edit("new"), "primary")}
     >
       <TableFilters
         search={q}
@@ -320,7 +363,7 @@ function Users({
                 ? "Akun saya"
                 : u.id === 1
                   ? "Dilindungi"
-                  : shortButton("Edit", () => edit(u))}
+                  : shortButton("Edit", () => edit(u), "accent")}
             </td>
           </tr>
         )}

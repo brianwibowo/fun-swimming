@@ -1,4 +1,5 @@
 import { AssignmentFields, assignmentValues } from "./swim-groups";
+import { parseRupiah, RupiahInput } from "./rupiah-input";
 import React, { useState } from "react";
 import {
   dayInJakarta,
@@ -9,6 +10,7 @@ import {
 } from "../../shared/workflow";
 import {
   api,
+  defaultBillAmount,
   displayDate,
   rupiah,
   type Desk,
@@ -19,11 +21,14 @@ import {
 } from "./model";
 
 type RecordValues = Record<string, string>;
+export type ButtonTone = "accent" | "success" | "warning" | "danger";
 type FormProps = {
   children?: React.ReactNode;
   submit: (v: RecordValues) => Promise<void>;
-  label?: string;
+  label?: React.ReactNode;
   disabled?: boolean;
+  tone?: ButtonTone;
+  onClose?: () => void;
   feedback?: string;
 };
 export function Form({
@@ -31,6 +36,8 @@ export function Form({
   submit,
   label = "Simpan",
   disabled = false,
+  tone,
+  onClose,
   feedback,
 }: FormProps) {
   const [busy, setBusy] = useState(false),
@@ -67,7 +74,21 @@ export function Form({
             {feedback}
           </small>
         )}
-        <button disabled={busy || disabled} className="primary">
+        {onClose && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Tutup formulir
+          </button>
+        )}
+        <button
+          disabled={busy || disabled}
+          className="primary"
+          data-tone={tone}
+        >
           {busy ? "Menyimpan…" : label}
         </button>
       </div>
@@ -315,11 +336,12 @@ export function Issue({
   return (
     <Form
       label="Aktifkan paket"
+      tone="success"
       submit={async (v) => {
         await api("passes", "POST", {
           studentId: studentId ?? Number(v.student),
           requestKey,
-          bill: { amount: Number(v.amount), due: v.due },
+          bill: { amount: parseRupiah(v.amount), due: v.due },
           planId: Number(v.planId),
           start: v.start,
         });
@@ -373,21 +395,10 @@ export function Issue({
       </Field>
       <div className="pair">
         <Field label="Tagihan murid ini (Rp)">
-          <input
+          <RupiahInput
             key={planId}
-            type="number"
             name="amount"
-            min="0"
-            max="2000000000"
-            defaultValue={
-              p &&
-              !["Privat Silver", "Privat Bronze", "Ekstrakurikuler"].includes(
-                p.program,
-              )
-                ? p.price
-                : ""
-            }
-            required
+            defaultValue={p && defaultBillAmount(p)}
           />
         </Field>
         <Field label="Jatuh tempo invoice">
@@ -674,8 +685,15 @@ export function NewLesson({
     </Form>
   );
 }
+function archivedBooking(b: Lesson["bookings"][number]) {
+  return !!(b.student.removedAt || b.pass.removedAt);
+}
+function canMove(b: Lesson["bookings"][number]) {
+  return !b.replacement && !archivedBooking(b);
+}
 function canConfirm(b: Lesson["bookings"][number]) {
   return (
+    !archivedBooking(b) &&
     b.status === "scheduled" &&
     b.pass.access === "active" &&
     !b.confirmedAt &&
@@ -781,7 +799,10 @@ export function ScheduleStudent({
             <p>Belum ada sesi tersedia dalam masa berlaku paket ini.</p>
           )}
           {canCreate && (
-            <button className="secondary" onClick={() => setCreating(true)}>
+            <button
+              className={choices.length ? "secondary" : "primary"}
+              onClick={() => setCreating(true)}
+            >
               Buat pertemuan baru
             </button>
           )}
@@ -818,6 +839,7 @@ export function Attendance({
       {
         <Form
           label="Simpan kehadiran"
+          tone="success"
           submit={async (v) => {
             const entries = l.bookings
               .filter((b) => draft[b.id] && draft[b.id] !== b.status)
@@ -855,7 +877,7 @@ export function Attendance({
           {l.bookings.map((b) => (
             <div className="roster" key={b.id}>
               <div>
-                {openStudent ? (
+                {openStudent && !b.student.removedAt ? (
                   <button
                     type="button"
                     className="link"
@@ -869,11 +891,12 @@ export function Attendance({
                 <small>
                   {b.pass.name} · sisa {b.pass.remaining} sesi
                   {b.confirmedAt && " · Terkonfirmasi"}
+                  {archivedBooking(b) && " · Data dihapus, hanya bisa dilihat"}
                 </small>
               </div>
               <select
                 aria-label={"Kehadiran " + b.student.name}
-                disabled={!!b.replacement}
+                disabled={!!b.replacement || archivedBooking(b)}
                 value={draft[b.id] ?? b.status}
                 onChange={(e) =>
                   setDraft({ ...draft, [b.id]: e.target.value as Status })
@@ -896,6 +919,7 @@ export function Attendance({
             <Form
               key={b.id}
               label={"Konfirmasi · " + b.student.name}
+              tone="success"
               submit={async () => {
                 await api("bookings/" + b.id + "/confirm", "POST");
                 await refresh("Konfirmasi tercatat.", l.id);
@@ -904,7 +928,7 @@ export function Attendance({
           ))}
         </details>
       )}
-      {desk && l.bookings.filter((b) => !b.replacement).length > 0 && (
+      {desk && l.bookings.some(canMove) && (
         <details>
           <summary>Pindahkan peserta ke pertemuan lain</summary>
           <MoveBooking desk={desk} lesson={l} refresh={refresh} />
@@ -955,7 +979,7 @@ function MoveBooking({
   lesson: Lesson;
   refresh: Saved;
 }) {
-  const eligible = lesson.bookings.filter((b) => !b.replacement);
+  const eligible = lesson.bookings.filter(canMove);
   const [id, setId] = useState(eligible[0]?.id);
   const b = eligible.find((b) => b.id === id) ?? eligible[0];
   if (!b) return null;
@@ -974,6 +998,7 @@ function MoveBooking({
   return (
     <Form
       label="Simpan pemindahan"
+      tone="warning"
       submit={async (v) => {
         await api("bookings/" + b.id + "/move", "POST", {
           targetId: +v.target,

@@ -301,10 +301,14 @@ dialog:has(.reminder-center table), dialog:has(.member-add) {
 .admin-shell .row-actions {
   flex-wrap: nowrap;
 }
-.admin-shell .row-actions .secondary:first-child {
-  color: var(--primary);
-  background: var(--accent);
-  border-color: transparent;
+@media (max-width: 630px) {
+  .admin-shell .form-foot:has(> .secondary) {
+    flex-wrap: wrap;
+  }
+  .admin-shell .form-foot:has(> .secondary) > button {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
 }
 .admin-shell .balance-value {
   font-size: 12px;
@@ -377,14 +381,6 @@ dialog:has(.reminder-center table), dialog:has(.member-add) {
   border-inline-start: 1px solid var(--border);
   max-height: 380px;
   overflow: auto;
-}
-.admin-shell .calendar-sessions > strong {
-  display: block;
-  margin-bottom: 8px;
-}
-.admin-shell .calendar-sessions .lesson-row {
-  padding: 9px 0;
-  gap: 9px;
 }
 .admin-shell .calendar-sessions .badge {
   background: var(--accent);

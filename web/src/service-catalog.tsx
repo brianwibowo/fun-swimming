@@ -112,7 +112,7 @@ export function ServiceCatalog({
                   {p.description && <p>{p.description}</p>}
                   <div className="toolbar">
                     {issue && p.enabled && (
-                      <button className="secondary" onClick={() => issue(p.id)}>
+                      <button className="primary" onClick={() => issue(p.id)}>
                         Booking layanan
                       </button>
                     )}

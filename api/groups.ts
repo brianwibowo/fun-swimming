@@ -14,6 +14,7 @@ import { z } from "zod";
 import { id, label } from "../shared/workflow";
 import { AdminGuard, OperationsGuard } from "./auth";
 import { Db } from "./db";
+import { checkStudents } from "./removal";
 
 export const assignment = {
   coachId: id.nullable().optional(),
@@ -40,6 +41,10 @@ export async function resolveCoach(
     return { coachId: null, manualCoach: data.manualCoach || legacy || null };
   await tx.$queryRaw`SELECT id FROM "Coach" WHERE id=${coachId} FOR UPDATE`;
   const coach = await tx.coach.findUniqueOrThrow({ where: { id: coachId } });
+  if (coach.removedAt)
+    throw new ConflictException(
+      "Pulihkan pelatih yang dihapus sebelum melanjutkan.",
+    );
   if (!coach.active) throw new ConflictException("Pelatih sudah nonaktif.");
   return { coachId, manualCoach: null, name: coach.name };
 }
@@ -82,13 +87,7 @@ export class GroupsController {
           );
       }
       const { coachId, manualCoach } = await resolveCoach(tx, data);
-      const students = await tx.student.count({
-        where: { id: { in: data.studentIds } },
-      });
-      if (students !== data.studentIds.length)
-        throw new BadRequestException(
-          "Periksa murid yang dipilih. Setiap murid hanya boleh ditambahkan sekali.",
-        );
+      await checkStudents(tx, data.studentIds);
       const fields = {
         name: data.name,
         program: data.program,

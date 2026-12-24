@@ -87,7 +87,7 @@ function AttendanceRecap({
             </td>
             <td>{r.name}</td>
             <td>{statuses[r.status]}</td>
-            <td>{shortButton("Buka sesi", () => open(r.l.id))}</td>
+            <td>{shortButton("Buka sesi", () => open(r.l.id), "accent")}</td>
           </tr>
         )}
       </Table>

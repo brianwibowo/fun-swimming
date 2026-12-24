@@ -1,5 +1,6 @@
 import { SwimGroups } from "./swim-groups";
 import { ReminderCenter } from "./reminders";
+import { RemovedButton, RemovalDialog, type Removal } from "./roster-removal";
 import { StudentImport } from "./student-import";
 import { ServiceBooking, RecentBookings } from "./service-booking";
 import { LessonCalendar } from "./lesson-calendar";
@@ -61,6 +62,7 @@ import "@fontsource-variable/plus-jakarta-sans";
 import "./theme/theme.css";
 import "./style.css";
 import "./admin.css";
+import "./button-tones.css";
 
 type Modal =
   | {
@@ -69,9 +71,14 @@ type Modal =
         | "alerts"
         | "newPlan"
         | "newCoach"
-        | "newInvoice"
         | "newPayment"
         | "selectAttendance";
+    }
+  | {
+      type: "newInvoice";
+      passId?: number;
+      returnStudentId?: number;
+      returnLessonId?: number;
     }
   | { type: "register" | "anyPass"; planId?: number }
   | {
@@ -113,6 +120,7 @@ function Profile({
   desk,
   issue,
   schedule,
+  createInvoice,
   invoice,
   updated,
 }: {
@@ -120,6 +128,7 @@ function Profile({
   desk: Desk;
   issue: () => void;
   schedule: (passId: number) => void;
+  createInvoice: (passId: number) => void;
   invoice: (invoiceId: number, pay: boolean) => void;
   updated: () => Promise<void>;
 }) {
@@ -142,6 +151,7 @@ function Profile({
   const requestExit = React.useContext(DialogExit);
   if (!detail) return <p>{error || "Memuat profil…"}</p>;
   const d = detail;
+  if (d.removedAt) return <p className="inset">Profil {d.name} sudah dihapus. Pulihkan lewat menu Dihapus di Data Murid untuk membukanya lagi.</p>;
   if (editing === "access")
     return (
       <>
@@ -182,8 +192,9 @@ function Profile({
         </div>
       </div>
       <div className="toolbar">
-        {shortButton("Edit profil", () => setEditing("profile"))}
-        {!d.accounts?.length && shortButton("Buat akses siswa", () => setEditing("access"))}
+        {shortButton("Edit profil", () => setEditing("profile"), "accent")}
+        {!d.accounts?.length &&
+          shortButton("Buat akses siswa", () => setEditing("access"), "primary")}
         {shortButton("Cetak progres", () => window.print())}
       </div>
       {!!d.accounts?.length && (
@@ -246,7 +257,7 @@ function Profile({
       )}
       <div className="section-title">
         <h3>Paket murid</h3>
-        <button className="secondary" onClick={issue}>
+        <button className="secondary" data-tone="accent" onClick={issue}>
           <Plus size={16} /> Tambah paket
         </button>
       </div>
@@ -270,12 +281,18 @@ function Profile({
                   {p.access === "active" &&
                     p.remaining > 0 &&
                     (!p.end || p.end >= dayInJakarta()) &&
-                    shortButton("Jadwalkan sesi", () => schedule(p.id))}
-                  {bill &&
-                    shortButton(
-                      payable ? "Catat pembayaran" : "Lihat invoice",
-                      () => invoice(bill.id, payable),
-                    )}
+                    shortButton("Jadwalkan sesi", () => schedule(p.id), "accent")}
+                  {bill
+                    ? shortButton(
+                        payable ? "Catat pembayaran" : "Lihat invoice",
+                        () => invoice(bill.id, payable),
+                        payable ? "primary" : undefined,
+                      )
+                    : shortButton(
+                        "Buat invoice",
+                        () => createInvoice(p.id),
+                        "primary",
+                      )}
                 </div>
               </div>
               <span className="badge">
@@ -399,6 +416,7 @@ function App() {
     [query, setQuery] = useState(""),
     [dateFilter, setFilter] = useState(""),
     [mobile, setMobile] = useState(false);
+  const [removal, setRemoval] = useState<Removal | null>(null);
   const menuToggle = useRef<HTMLButtonElement>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [catalogView, setCatalogView] = useState("Layanan");
@@ -424,6 +442,7 @@ function App() {
   const clearAccess = (message: string) => {
     generation.current++;
     setSession(null);
+    setRemoval(null);
     setDesk(null);
     setAuth("out");
     setModal(null);
@@ -537,6 +556,7 @@ function App() {
     const change = () => {
       setPage(pageFromUrl());
       setModal(null);
+      setRemoval(null);
       setMobile(false);
       setQuery("");
       setProgram("");
@@ -586,7 +606,7 @@ function App() {
       <main className="loading">
         <Brand />
         <p>{error || "Memuat ruang admin…"}</p>
-        {error && <button onClick={() => location.reload()}>Coba lagi</button>}
+        {error && shortButton("Coba lagi", () => location.reload(), "primary")}
       </main>
     );
   const today = dayInJakarta();
@@ -649,6 +669,14 @@ function App() {
   ].sort();
   const openStudent = (id: number) => setModal({ type: "detail", id });
   const openLesson = (id: number) => setModal({ type: "attendance", id });
+  const returnProfile: Modal | null =
+    modal && "returnStudentId" in modal && modal.returnStudentId
+      ? {
+          type: "detail",
+          id: modal.returnStudentId,
+          returnLessonId: modal.returnLessonId,
+        }
+      : null;
   const schedulingPass =
     modal?.type === "schedulePass"
       ? desk.passes.find((p) => p.id === modal.id)
@@ -658,6 +686,7 @@ function App() {
       ? desk.lessons.find((l) => l.id === modal.id)
       : null;
   const sessionTab = sessionTabs.find((tab) => tab.route === page);
+  const roster = page === "members" ? "passes" : page === "students" || page === "coaches" ? page : null;
   const menuPage = Object.hasOwn(pages, page)
     ? (page as keyof typeof pages)
     : "lessons";
@@ -773,6 +802,9 @@ function App() {
               )}
             </div>
             <div className="head-actions">
+              {roster && (
+                <RemovedButton desk={desk} kind={roster} open={() => setRemoval({kind: roster})} />
+              )}
               {page === "attendance" && (
                 <button
                   className="primary"
@@ -793,6 +825,7 @@ function App() {
               {page === "members" && (
                 <button
                   className="primary"
+                  data-tone="success"
                   onClick={() => setModal({ type: "anyPass" })}
                 >
                   <Plus size={16} />
@@ -888,6 +921,7 @@ function App() {
                 desk={desk}
                 items={filteredStudents}
                 open={openStudent}
+                remove={(id) => setRemoval({kind: "students", id})}
               />
             </Panel>
           )}
@@ -977,6 +1011,7 @@ function App() {
           )}
           {page === "members" && (
             <Membership
+              remove={(id) => setRemoval({kind: "passes", id})}
               refresh={async (msg) => {
                 await load();
                 setNotice(msg);
@@ -989,6 +1024,7 @@ function App() {
           {page === "coaches" && (
             <Coaches
               desk={desk}
+              remove={(id) => setRemoval({kind: "coaches", id})}
               edit={(id) =>
                 setModal(id ? { type: "editCoach", id } : { type: "newCoach" })
               }
@@ -1024,6 +1060,18 @@ function App() {
           )}
         </div>
       </main>
+      {removal && (
+        <RemovalDialog
+          desk={desk}
+          target={removal}
+          close={() => setRemoval(null)}
+          saved={async (message) => {
+            await load();
+            setRemoval(null);
+            setNotice(message);
+          }}
+        />
+      )}
       {notice && !lesson && (
         <div className="toast" role="status">
           <ListChecks size={18} />
@@ -1038,13 +1086,7 @@ function App() {
             if (modal.type === "editLesson") openLesson(modal.id);
             else if (modal.type === "detail" && modal.returnLessonId)
               openLesson(modal.returnLessonId);
-            else if ("returnStudentId" in modal && modal.returnStudentId)
-              setModal({
-                type: "detail",
-                id: modal.returnStudentId,
-                returnLessonId: modal.returnLessonId,
-              });
-            else setModal(null);
+            else setModal(returnProfile);
           }}
           key={
             lesson
@@ -1069,12 +1111,15 @@ function App() {
                       {p.end ? " · " + displayDate(p.end) : ""}
                     </small>
                   </div>
-                  {shortButton("Perpanjang", () =>
-                    setModal({
-                      type: "issue",
-                      id: p.studentId,
-                      passId: p.id,
-                    }),
+                  {shortButton(
+                    "Perpanjang",
+                    () =>
+                      setModal({
+                        type: "issue",
+                        id: p.studentId,
+                        passId: p.id,
+                      }),
+                    "accent",
                   )}
                 </div>
               ))}
@@ -1104,6 +1149,14 @@ function App() {
                 setModal({
                   type: "schedulePass",
                   id,
+                  returnStudentId: modal.id,
+                  returnLessonId: modal.returnLessonId,
+                })
+              }
+              createInvoice={(passId) =>
+                setModal({
+                  type: "newInvoice",
+                  passId,
                   returnStudentId: modal.id,
                   returnLessonId: modal.returnLessonId,
                 })
@@ -1197,8 +1250,10 @@ function App() {
               />
             ) : (
               <>
-                {shortButton("Daftarkan murid terlebih dahulu", () =>
-                  setModal({ type: "register" }),
+                {shortButton(
+                  "Daftarkan murid terlebih dahulu",
+                  () => setModal({ type: "register" }),
+                  "primary",
                 )}
               </>
             ))}
@@ -1212,19 +1267,39 @@ function App() {
               create={() => setModal({ type: "newInvoice" })}
             />
           )}
+          {(modal.type === "newInvoice" || modal.type === "invoice") &&
+            returnProfile && (
+              <div className="toolbar no-print">
+                {shortButton("Kembali ke profil murid", () =>
+                  setModal(returnProfile),
+                )}
+              </div>
+            )}
           {modal.type === "newInvoice" && (
             <NewInvoice
               desk={desk}
-              open={(id) => done("Invoice tersimpan.", { type: "invoice", id })}
-              issue={() => setModal({ type: "anyPass" })}
+              initialPassId={modal.passId}
+              open={(id) =>
+                done("Invoice tersimpan.", {
+                  type: "invoice",
+                  id,
+                  returnStudentId: modal.returnStudentId,
+                  returnLessonId: modal.returnLessonId,
+                })
+              }
+              issue={() =>
+                setModal(
+                  modal.returnStudentId
+                    ? {
+                        type: "issue",
+                        id: modal.returnStudentId,
+                        returnStudentId: modal.returnStudentId,
+                        returnLessonId: modal.returnLessonId,
+                      }
+                    : { type: "anyPass" },
+                )
+              }
             />
-          )}
-          {modal.type === "invoice" && modal.returnStudentId && (
-            <div className="toolbar no-print">
-              {shortButton("Kembali ke profil murid", () =>
-                setModal({ type: "detail", id: modal.returnStudentId!, returnLessonId: modal.returnLessonId }),
-              )}
-            </div>
           )}
           {modal.type === "invoice" && (
             <InvoiceDetail
@@ -1270,8 +1345,10 @@ function App() {
                   lesson.coachAttendance === "scheduled" &&
                   lesson.bookings.every((b) => b.version === 0) && (
                     <div className="toolbar">
-                      {shortButton("Edit jadwal", () =>
-                        setModal({ type: "editLesson", id: lesson.id }),
+                      {shortButton(
+                        "Edit jadwal",
+                        () => setModal({ type: "editLesson", id: lesson.id }),
+                        "accent",
                       )}
                     </div>
                   )}

@@ -16,6 +16,8 @@ async function tableAction(locator) {
         box.right <= Math.min(bounds.right, window.innerWidth, cell.right),
       width: Math.round(box.width),
       height: Math.round(box.height),
+      underlined:
+        getComputedStyle(button).textDecorationLine.includes("underline"),
       lines: text.getClientRects().length,
       scrollLeft: table.scrollLeft,
     };
@@ -100,6 +102,9 @@ async function checkDirectory(admin, label, nameSelector) {
       wrap.scrollLeft = 0;
       return {
         readable,
+        underlined: names.every((name) =>
+          getComputedStyle(name).textDecorationLine.includes("underline"),
+        ),
         aligned: before && after,
         accessible,
         overflow,
@@ -108,6 +113,10 @@ async function checkDirectory(admin, label, nameSelector) {
     }, nameSelector);
     const scope = label + " pada " + width + " px";
     assert.ok(result.readable, scope + " memecah kata pada nama");
+    assert.ok(
+      result.underlined,
+      scope + " harus menggarisbawahi nama yang bisa dibuka",
+    );
     assert.ok(result.aligned, scope + " memiliki kolom yang tidak sejajar");
     assert.ok(result.accessible, scope + " menyembunyikan kolom terakhir");
     assert.ok(result.pageFits, scope + " membuat halaman melebar");
@@ -135,6 +144,7 @@ async function inspectMobile(admin, pelatih, siswa) {
       .getByRole("button", { name: /^INV-FSC-/ })
       .first();
     const invoice = await tableAction(invoiceButton);
+    assert.ok(invoice.underlined, "Nomor invoice harus bergaris bawah");
     const amounts = await admin.page
       .locator(".stat .metric-amount")
       .evaluateAll((values) =>
@@ -173,6 +183,7 @@ async function inspectMobile(admin, pelatih, siswa) {
       .getByRole("button", { name: /^Buka sesi / })
       .first();
     const action = await tableAction(open);
+    assert.ok(action.underlined, "Nama kelas harus bergaris bawah");
     assert.equal(action.scrollLeft, 0);
     assert.ok(
       action.fits,

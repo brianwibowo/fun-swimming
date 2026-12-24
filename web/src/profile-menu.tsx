@@ -51,6 +51,7 @@ export function LogoutDialog({
         <button
           type="button"
           className="primary"
+          data-tone="danger"
           disabled={busy}
           onClick={logout}
         >
@@ -149,6 +150,7 @@ export function ProfileMenu({
               </button>
               <button
                 type="button"
+                data-tone="danger"
                 onClick={() => {
                   setOpen(null);
                   trigger.current?.focus();

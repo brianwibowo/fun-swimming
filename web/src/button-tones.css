@@ -1,0 +1,48 @@
+/* A control's tone describes the action. Its class sets the emphasis. */
+:is(button, a)[data-tone="accent"] {
+  --action-ink: var(--primary);
+  --action-tint: var(--accent);
+}
+:is(button, a)[data-tone="success"] {
+  --action-ink: var(--success-text);
+  --action-tint: var(--success-bg);
+}
+:is(button, a)[data-tone="warning"] {
+  --action-ink: color-mix(in srgb, var(--warning-text), #ef5300 35%);
+  --action-tint: color-mix(in srgb, var(--warning-bg), #ffab1b 9%);
+}
+:is(button, a)[data-tone="danger"] {
+  --action-ink: var(--danger-text);
+  --action-tint: var(--danger-bg);
+}
+
+.primary[data-tone] {
+  color: var(--action-tint);
+  background: var(--action-ink);
+}
+.primary[data-tone]:enabled:hover {
+  background: color-mix(in srgb, var(--action-ink), var(--foreground) 12%);
+}
+:is(.secondary, .table-export, .icon)[data-tone] {
+  color: var(--action-ink);
+  background: var(--action-tint);
+  border-color: color-mix(in srgb, var(--action-ink) 28%, var(--action-tint));
+  text-decoration: none;
+}
+:is(.secondary, .table-export, .icon)[data-tone]:not(:disabled):hover {
+  background: color-mix(in srgb, var(--action-ink) 7%, var(--action-tint));
+  border-color: color-mix(in srgb, var(--action-ink) 55%, var(--action-tint));
+}
+.link[data-tone],
+.link[data-tone]:is(:hover, :focus-visible) {
+  color: var(--action-ink);
+  text-decoration-color: currentColor;
+}
+.profile-options button[data-tone] {
+  color: var(--action-ink);
+}
+.profile-options button[data-tone]:is(:hover, :focus-visible),
+.filter-chip[data-tone]:is(:hover, :focus-visible) {
+  color: var(--action-ink);
+  background: var(--action-tint);
+}

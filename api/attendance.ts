@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import type { Booking, Prisma } from "@prisma/client";
 import { consumesCredit, dayInJakarta, type Status } from "../shared/workflow";
+import { checkPass } from "./removal";
 
 // Callers hold the lesson lock and validate who may make this transition.
 export async function recordAttendance(
@@ -11,7 +12,7 @@ export async function recordAttendance(
   if (booking.status === status) return;
   const charged = consumesCredit(status);
   const delta = Number(booking.charged) - Number(charged);
-  await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${booking.passId} FOR UPDATE`;
+  await checkPass(tx, booking.passId);
   if (status === "absent")
     await tx.pass.updateMany({
       where: { id: booking.passId, access: "active" },

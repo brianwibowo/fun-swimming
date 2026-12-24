@@ -52,6 +52,8 @@ export class PayrollController {
           throw new ConflictException("Identitas rekap sudah digunakan.");
         return existing;
       }
+      if (coach.removedAt)
+        throw new ConflictException("Pulihkan pelatih sebelum membuat rekap baru.");
       const prior = await tx.payroll.findFirst({
         where: { coachId: data.coachId, start: data.start, end: data.end },
       });

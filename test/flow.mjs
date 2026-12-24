@@ -568,6 +568,8 @@ test(
       ];
       for (const { role, email, binding } of portalAccounts)
         await call("users", "POST", { role, email, name: role, password, ...binding });
+      await call("students/" + a, "DELETE", {}, 409);
+      await call("coaches/" + coach.id, "DELETE", {}, 409);
       for (const invalid of [
         { role: "student", studentIds: [] },
         { role: "student", studentIds: [a, a] },
@@ -605,6 +607,10 @@ test(
       const instructor = users.find((u) => u.email === "coach@funswim.test");
       const editAccount = (u, extra = {}, expected = 200) =>
         call("users/" + u.id, "PUT", { name: u.name, active: u.active, ...extra }, expected);
+      await editAccount(users.find((u) => u.id === 1), { password }, 400);
+      await editAccount(staff, { password }, 400);
+      await editAccount(family, { password: "abcde" }, 400);
+      await editAccount(family, { password: "" });
       assert.deepEqual(family.students.map((s) => s.studentId), [a, b]);
       await editAccount(instructor, { studentIds: [a] }, 400);
       await editAccount(family, { studentIds: [] }, 400);
@@ -644,6 +650,11 @@ test(
         assert.equal((await call("auth/session")).admin.role, role);
         await call("desk", "GET", undefined, 403);
         await call("users", "GET", undefined, 403);
+        await editAccount(staff, { password }, 403);
+        for (const path of ["students/" + a, "coaches/" + coach.id, "passes/" + pa.id]) {
+          await call(path, "DELETE", {}, 403);
+          await call(path + "/restore", "PUT", {}, 403);
+        }
         await call("students/" + a, "GET", undefined, 403);
         await call(
           "passes/" + futurePass.id + "/access",
@@ -888,6 +899,37 @@ test(
         2,
       );
 
+      const recovery = (...args) =>
+        execFileSync(process.execPath, ["dist/api/recover.js", ...args], {
+          env,
+          encoding: "utf8",
+        })
+          .trim()
+          .split(": ")
+          .pop();
+      // Only the edited account loses its sessions and outstanding recovery code.
+      const familyCode = recovery(family.email);
+      const resetPassword = randomBytes(24).toString("base64url");
+      const updated = await editAccount(renamed, { password: resetPassword });
+      assert.deepEqual(updated, { ...family, name: renamed.name });
+      assert.equal((await call("auth/session")).admin.id, staff.id);
+      for (const sessionCookie of [familyCookie, parentCookie]) {
+        cookie = sessionCookie;
+        await call("portal", "GET", undefined, 401);
+      }
+      await call(
+        "auth/recover",
+        "POST",
+        { email: family.email, code: familyCode, password },
+        400,
+      );
+      await call("auth/login", "POST", { email: family.email, password }, 401);
+      await call("auth/login", "POST", {
+        email: family.email,
+        password: resetPassword,
+      });
+      assert.equal((await call("auth/session")).admin.id, family.id);
+
       cookie = managerCookie;
       assert.equal((await call("auth/session")).admin.name, "Admin FSC");
       assert.equal((await call("users")).length, 5);
@@ -914,14 +956,7 @@ test(
         email: "staf01@funswim.test",
         password: newStaffPass,
       });
-      const staffCode = execFileSync(
-        process.execPath,
-        ["dist/api/recover.js", "staf01@funswim.test"],
-        { env, encoding: "utf8" },
-      )
-        .trim()
-        .split(": ")
-        .pop();
+      const staffCode = recovery(staff.email);
       await call("auth/recover", "POST", {
         email: "staf01@funswim.test",
         code: staffCode,
@@ -954,14 +989,6 @@ test(
         password: changedPassword,
       });
       assert.notEqual(cookie, oldCookie);
-      const recovery = () =>
-        execFileSync(process.execPath, ["dist/api/recover.js"], {
-          env,
-          encoding: "utf8",
-        })
-          .trim()
-          .split(": ")
-          .pop();
       const expiredCode = recovery();
       await db.adminAccount.update({
         where: { id: 1 },
@@ -1017,6 +1044,7 @@ test(
         email: "admin@funswim.test",
         password: recoveredPassword,
       });
+      await checkRemoval({ call, student, silver, randomUUID });
       await call("auth/logout", "POST", {});
       await call("desk", "GET", undefined, 401);
     } finally {
@@ -1032,3 +1060,90 @@ test(
     }
   },
 );
+
+async function checkRemoval({ call, student, silver, randomUUID }) {
+  const remove = (path, expected = 200) => call(path, "DELETE", {}, expected);
+  const restore = (path, expected = 200) => call(path + "/restore", "PUT", {}, expected);
+  const find = (rows, id) => rows.find((row) => row.id === id);
+  const studentId = await student("Uji pemulihan");
+  const coachFields = {
+    name: "Pelatih pemulihan", qualification: "", license: "", specialties: "", active: true,
+  };
+  const { id: coachId } = await call("coaches", "POST", coachFields);
+  const planId = silver.id;
+  const bill = { amount: 25000, due: "2099-01-01" };
+  const pass = { studentId, planId, start: "2025-01-01" };
+  const paid = await call("passes", "POST", { ...pass, bill });
+  const future = await call("passes", "POST", { ...pass, start: "2090-02-01" });
+  const { id: invoiceId } = (await call("desk")).invoices.find((i) => i.passId === paid.id);
+  await call("invoices/" + invoiceId + "/payments", "POST", {
+    amount: bill.amount, date: pass.start, method: "Tunai", reference: "Uji", requestKey: randomUUID(),
+  });
+  const schedule = { coachId, planId, time: "10:30", date: "2090-02-02" };
+  const previous = await call("lessons", "POST", { ...schedule, date: pass.start });
+  const booking = await call("lessons/" + previous.id + "/bookings", "POST", { passId: paid.id });
+  await call("lessons/" + previous.id + "/attendance", "PUT", {
+    entries: [{ bookingId: booking.id, status: "present", version: 0 }],
+  });
+  const before = await call("desk");
+  const coachPath = "coaches/" + coachId;
+  const studentPath = "students/" + studentId;
+  const passPath = "passes/" + paid.id;
+  assert.equal((await remove(coachPath)).id, coachId);
+  assert.equal((await remove(passPath)).id, paid.id);
+  await call("lessons", "POST", schedule, 409);
+  await call("invoices", "POST", { ...bill, passId: paid.id }, 409);
+  assert.equal((await remove(studentPath)).id, studentId);
+  await call("passes", "POST", pass, 409);
+  await restore(passPath, 409);
+  const gone = await call("desk");
+  for (const [type, id] of [["students", studentId], ["coaches", coachId], ["passes", paid.id]]) {
+    assert.equal(find(gone[type], id), undefined);
+    assert.ok(find(gone.removed[type], id).removedAt);
+  }
+  assert.equal(find(gone.passes, future.id), undefined);
+  assert.equal(find(gone.removed.passes, future.id).removedAt, null);
+  assert.deepEqual(find(gone.invoices, invoiceId), find(before.invoices, invoiceId));
+  const previousLesson = structuredClone(find(before.lessons, previous.id));
+  previousLesson.bookings[0].student.removedAt = find(gone.removed.students, studentId).removedAt;
+  previousLesson.bookings[0].pass.removedAt = find(gone.removed.passes, paid.id).removedAt;
+  assert.deepEqual(find(gone.lessons, previous.id), previousLesson);
+
+  assert.equal((await restore(studentPath)).id, studentId);
+  const returned = await call("desk");
+  assert.ok(find(returned.students, studentId));
+  assert.ok(find(returned.passes, future.id));
+  assert.equal(find(returned.passes, paid.id), undefined);
+  assert.equal((await restore(passPath)).id, paid.id);
+  assert.equal((await restore(coachPath)).id, coachId);
+  assert.deepEqual(find((await call("desk")).passes, paid.id), find(before.passes, paid.id));
+  await call(coachPath, "PUT", { ...coachFields, active: false });
+  await remove(coachPath);
+  await restore(coachPath);
+  assert.equal(find((await call("desk")).coaches, coachId).active, false);
+  await call(coachPath, "PUT", coachFields);
+
+  const reservation = await call("service-bookings", "POST", {
+    ...schedule, name: "Cek jadwal pelatih", phone: "081234567890", guardian: "",
+    location: "Kolam", notes: "", amount: 25000, requestKey: randomUUID(),
+  });
+  await remove(coachPath, 409);
+  await call("invoices/" + reservation.id + "/cancel", "PUT", { reason: "Pesanan dibatalkan" });
+  await remove(coachPath);
+  await restore(coachPath);
+
+  const group = {
+    name: "Grup pemulihan", location: "Kolam", program: silver.program, coachId, studentIds: [studentId],
+  };
+  const created = await call("groups", "POST", group);
+  await remove(studentPath, 409);
+  await remove(coachPath, 409);
+  await call("groups/" + created.id, "PUT", {
+    ...group, version: created.version, coachId: null, studentIds: [],
+  });
+  const next = await call("lessons", "POST", schedule);
+  await call("lessons/" + next.id + "/bookings", "POST", { passId: future.id });
+  await remove("passes/" + future.id, 409);
+  await remove(studentPath, 409);
+  await remove(coachPath, 409);
+}

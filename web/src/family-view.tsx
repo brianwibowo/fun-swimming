@@ -6,14 +6,22 @@ import {
   type Status,
   type SwimEvaluation,
 } from "../../shared/workflow";
-import { api, displayDate, type Pass, type Lesson } from "./model";
+import { api, displayDate, memberNumber, type Pass, type Lesson } from "./model";
 import { Panel, Table, passStatus, shortButton } from "./club-view";
 import { Form, Field } from "./forms";
 import { FilterViews } from "./table-filters";
+import "./member-card.css";
 
 type FamilyPass = Pick<
   Pass,
-  "id" | "name" | "credits" | "remaining" | "start" | "end" | "access"
+  | "id"
+  | "name"
+  | "program"
+  | "credits"
+  | "remaining"
+  | "start"
+  | "end"
+  | "access"
 >;
 type FamilyBooking = {
   id: number;
@@ -77,14 +85,94 @@ export function nextPortalRefresh(students: FamilyStudent[]) {
 const views = ["Ringkasan", "Paket saya", "Riwayat & progres"] as const;
 const routes = ["dashboard", "members", "history"];
 
+function MemberCard({
+  name,
+  year,
+  memberId,
+  active,
+  fallbackStatus,
+}: {
+  name: string;
+  year: string;
+  memberId: string;
+  active: FamilyPass[];
+  fallbackStatus: string;
+}) {
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase();
+  const programs = [...new Set(active.map((p) => p.program))];
+  return (
+    <div className="member-summary">
+      <header className="role-welcome">
+        <div>
+          <small>Area Siswa / Wali</small>
+          <h1>Halo, {name}!</h1>
+          <p>Ringkasan kehadiran dan progres latihanmu.</p>
+        </div>
+        <span className="avatar" aria-hidden="true">
+          {initials}
+        </span>
+      </header>
+      <section
+        className="member-card"
+        aria-label="Kartu anggota Fun Swimming Course"
+      >
+        <header>
+          <img src="/fsc-logo.webp" alt="Fun Swimming Course" />
+          <span className="member-status">
+            {active.length ? "Active Member" : fallbackStatus}
+          </span>
+        </header>
+        <div className="member-details">
+          <div>
+            <small>Member ID</small>
+            <h2>{memberId}</h2>
+          </div>
+          <dl className="member-fields">
+            <div>
+              <dt>Nama pemegang</dt>
+              <dd>{name}</dd>
+            </div>
+            <div>
+              <dt>Program aktif</dt>
+              <dd>{programs.join(" · ") || "Belum ada"}</dd>
+            </div>
+          </dl>
+          <div className="member-seal" aria-hidden="true">
+            <b>FSC</b>
+            <span>
+              Swim
+              <br />
+              Member
+            </span>
+          </div>
+        </div>
+        <footer>
+          <span>Kartu identitas anggota Fun Swimming Course</span>
+          <strong>Member since {year}</strong>
+        </footer>
+      </section>
+    </div>
+  );
+}
+
 export function FamilyView({
   student,
+  profiles,
+  selectProfile,
   selectedBooking,
   view,
   nav,
   saved,
 }: {
   student: FamilyStudent;
+  profiles: FamilyStudent[];
+  selectProfile: (id: number) => void;
   selectedBooking?: number;
   view: (typeof views)[number];
   nav: (route: string) => void;
@@ -122,15 +210,46 @@ export function FamilyView({
     (b) => !historyPass || b.passId === historyPass,
   );
   const year = dayInJakarta(new Date(student.createdAt)).slice(0, 4);
-  const memberId = "FSC-" + year + "-" + String(student.id).padStart(4, "0");
+  const memberId = memberNumber(student);
   return (
     <div className="family-view">
-      <FilterViews
-        label="Beranda siswa"
-        views={[...views]}
-        value={view}
-        change={(v) => nav(routes[views.findIndex((name) => name === v)])}
-      />
+      <div className="family-toolbar">
+        <FilterViews
+          label="Beranda siswa"
+          views={[...views]}
+          value={view}
+          change={(v) => nav(routes[views.findIndex((name) => name === v)])}
+        />
+        {profiles.length > 1 && (
+          <Field label="Profil siswa">
+            <select
+              aria-label="Profil siswa"
+              value={student.id}
+              onChange={(e) => selectProfile(Number(e.target.value))}
+            >
+              {profiles.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </div>
+      {view !== "Ringkasan" && <h1>{view}</h1>}
+      {view === "Ringkasan" && (
+        <MemberCard
+          name={student.name}
+          memberId={memberId}
+          year={year}
+          active={active}
+          fallbackStatus={
+            student.passes.length
+              ? passStatus(student.passes[0], today)
+              : "Belum ada paket"
+          }
+        />
+      )}
       {view === "Ringkasan" && (
         <div className="dashboard-panels">
           <Panel title="Jadwal dan kehadiran" sub={student.name}>
@@ -151,6 +270,7 @@ export function FamilyView({
                   {nextSession.canCheckIn ? (
                     <Form
                       label="Absen sesi ini"
+                      tone="success"
                       submit={async () => {
                         await api(
                           "bookings/" + nextSession.id + "/check-in",
@@ -391,7 +511,7 @@ function ProgressHistory({
         title="Perkembangan renang"
         action={
           reports.length
-            ? shortButton("Ekspor progres PDF", () => window.print())
+            ? shortButton("Ekspor progres PDF", () => window.print(), "success")
             : undefined
         }
       >

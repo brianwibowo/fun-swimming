@@ -1,6 +1,7 @@
 import { Dialog } from "./dialog";
+import { RemoveButton } from "./roster-removal";
 import { ServiceCatalog } from "./service-catalog";
-import { Form, Field } from "./forms";
+import { Form, Field, type ButtonTone } from "./forms";
 import { PaginatedList } from "./pagination";
 import { TableFilters, options, FilterViews } from "./table-filters";
 import { exportCsv } from "./export";
@@ -23,6 +24,7 @@ import { dayInJakarta, statuses, type Status } from "../../shared/workflow";
 import {
   api,
   displayDate,
+  memberNumber,
   rupiah,
   type Desk,
   type Pass,
@@ -196,8 +198,16 @@ export function Table<T>({
     </PaginatedList>
   );
 }
-export const shortButton = (label: string, action: () => void) => (
-  <button className="secondary" onClick={action}>
+export const shortButton = (
+  label: string,
+  action: () => void,
+  tone?: ButtonTone | "primary",
+) => (
+  <button
+    className={tone === "primary" ? "primary" : "secondary"}
+    data-tone={tone === "primary" ? undefined : tone}
+    onClick={action}
+  >
     {label}
   </button>
 );
@@ -266,11 +276,13 @@ export function StudentsTable({
   desk,
   items,
   open,
+  remove,
 }: {
   desk: Desk;
   filters: string[];
   items: Student[];
   open: (id: number) => void;
+  remove?: (id: number) => void;
 }) {
   return (
     <Table
@@ -283,6 +295,7 @@ export function StudentsTable({
         "Pelatih",
         "Kehadiran",
         "Keanggotaan",
+        ...(remove ? ["Aksi"] : []),
       ]}
       empty={!items.length ? "Belum ada murid yang cocok." : undefined}
     >
@@ -309,10 +322,7 @@ export function StudentsTable({
                 </span>
                 <span>
                   <b>{s.name}</b>
-                  <small>
-                    FSC-{dayInJakarta(new Date(s.createdAt)).slice(0, 4)}-
-                    {String(s.id).padStart(4, "0")}
-                  </small>
+                  <small>{memberNumber(s)}</small>
                 </span>
               </button>
             </td>
@@ -340,6 +350,11 @@ export function StudentsTable({
                 }
               />
             </td>
+            {remove && (
+              <td>
+                <RemoveButton name={"murid " + s.name} onClick={() => remove(s.id)} />
+              </td>
+            )}
           </tr>
         );
       }}
@@ -655,7 +670,7 @@ export function Dashboard({
             <div className="agenda-empty">
               <CalendarDays size={22} aria-hidden="true" />
               <p>Belum ada jadwal latihan berikutnya.</p>
-              {shortButton("Buat pertemuan", createLesson)}
+              {shortButton("Buat pertemuan", createLesson, "primary")}
             </div>
           )}
         </section>
@@ -828,7 +843,7 @@ export function AttendancePage({
               <td>
                 <StatusBadge label={statuses[b.status]} />
               </td>
-              <td>{shortButton("Ubah", () => open(l.id))}</td>
+              <td>{shortButton("Ubah", () => open(l.id), "accent")}</td>
             </tr>
           )}
         </Table>
@@ -850,6 +865,7 @@ export function Catalog({
 export function Membership({
   desk,
   open,
+  remove,
   renew,
   refresh,
 }: {
@@ -857,6 +873,7 @@ export function Membership({
   refresh: (msg: string) => Promise<void>;
   open: (id: number) => void;
   renew: (id: number, passId: number) => void;
+  remove: (id: number) => void;
 }) {
   const [reminder, showReminder] = useState(false);
   const [editing, edit] = useState<Pass | null>(null);
@@ -941,6 +958,7 @@ export function Membership({
           <div>
             <Form
               key={editing.id}
+              tone={editing.access === "active" ? "warning" : "success"}
               label={
                 editing.access === "active"
                   ? "Bekukan paket"
@@ -984,7 +1002,11 @@ export function Membership({
         </Dialog>
       )}
       <Panel
-        action={shortButton("Atur pengingat", () => showReminder(true))}
+        action={shortButton(
+          "Atur pengingat",
+          () => showReminder(true),
+          "accent",
+        )}
         title="Daftar keanggotaan"
       >
         <TableFilters
@@ -1061,13 +1083,22 @@ export function Membership({
               </td>
               <td>
                 <div className="row-actions">
-                  {shortButton("Perpanjang", () => renew(p.studentId, p.id))}
+                  {shortButton(
+                    "Perpanjang",
+                    () => renew(p.studentId, p.id),
+                    "accent",
+                  )}
                   {(p.access !== "active" ||
                     (p.remaining > 0 && (!p.end || p.end >= dayInJakarta()))) &&
                     shortButton(
                       p.access === "active" ? "Bekukan" : "Buka kembali",
                       () => edit(p),
+                      p.access === "active" ? "warning" : "success",
                     )}
+                  <RemoveButton
+                    name={"keanggotaan " + names.get(p.studentId) + " · " + p.name + " #" + p.id}
+                    onClick={() => remove(p.id)}
+                  />
                 </div>
               </td>
             </tr>

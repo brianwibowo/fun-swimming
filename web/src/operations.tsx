@@ -1,4 +1,5 @@
 import { ProgressReview } from "./progress-review";
+import { RemoveButton } from "./roster-removal";
 import { TableFilters, options, FilterViews } from "./table-filters";
 import { useState } from "react";
 export { ReportForm } from "./daily-report";
@@ -16,9 +17,11 @@ import { exportCsv } from "./export";
 export function Coaches({
   desk,
   edit,
+  remove,
 }: {
   desk: Desk;
   edit: (id?: number) => void;
+  remove: (id: number) => void;
 }) {
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("");
@@ -77,6 +80,7 @@ export function Coaches({
           "Kategori kelas / penugasan",
           "Lisensi",
           "Status",
+          "Aksi",
         ]}
         empty={
           !rows.length
@@ -101,6 +105,9 @@ export function Coaches({
             <td>{c.license || "—"}</td>
             <td>
               <StatusBadge label={c.active ? "Aktif" : "Nonaktif"} />
+            </td>
+            <td>
+              <RemoveButton name={"pelatih " + c.name} onClick={() => remove(c.id)} />
             </td>
           </tr>
         )}
@@ -244,12 +251,9 @@ export function Reports({
                   <StatusBadge label={lessonReportStatus(l)} />
                 </td>
                 <td>
-                  {shortButton(
-                    lessonReportStatus(l) === "Belum diisi"
-                      ? "Isi laporan"
-                      : "Buka laporan",
-                    () => edit(l.id),
-                  )}
+                  {lessonReportStatus(l) === "Belum diisi"
+                    ? shortButton("Isi laporan", () => edit(l.id), "accent")
+                    : shortButton("Buka laporan", () => edit(l.id))}
                 </td>
               </tr>
             )}

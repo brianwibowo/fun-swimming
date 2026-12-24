@@ -10,6 +10,8 @@ Jika admin lupa kata sandi, pengelola server membuat kode sekali pakai. Dari sou
 
 Di **Pengaturan → Akun saya**, pengguna dapat mengubah nama tampilan dan kata sandinya. Semua admin dapat membuat akun Admin, Pelatih, dan Siswa melalui **Manajemen pengguna**. Akun admin pertama dilindungi dari penghapusan dan penonaktifan. Menonaktifkan pengguna menutup seluruh sesi akun tersebut.
 
+Untuk mengganti kata sandi pengguna lain, buka **Pengaturan → Manajemen pengguna → Edit → Ganti kata sandi**. Masukkan kata sandi baru dua kali dan pilih **Simpan perubahan**. Pengguna harus masuk kembali di semua perangkat dan kode pemulihan lama tidak berlaku lagi. Hanya pemilik akun admin utama yang bisa mengubah kata sandinya lewat **Akun saya**.
+
 Pelatih mengisi absensi dan evaluasi pada sesi yang ditugaskan kepadanya. Akun **Siswa** dipakai oleh siswa atau orang tua. Admin memilih satu atau beberapa profil murid untuk akun tersebut. Jika ada beberapa profil, orang tua bisa berpindah anak di beranda untuk melihat jadwal, saldo, evaluasi, dan mencatat kehadiran melalui **Absen sesi ini**. Migrasi mengalihkan akun Wali lama ke peran Siswa dengan email, sandi, serta tautan anak yang sama.
 
 ## Alur operasional
@@ -43,6 +45,8 @@ Pelatih mengisi absensi dan evaluasi pada sesi yang ditugaskan kepadanya. Akun *
 - Privat Silver dan Bronze memakai saldo per anak. Harga di katalog merupakan harga yang tertulis di dokumen klien. Admin memasukkan nominal tagihan tiap peserta Silver, Bronze, dan ekstrakurikuler sesuai kesepakatan. Invoice mewakili jumlah yang ditagih, penerimaan dicatat saat pembayaran masuk.
 - Masa 35 hari untuk privat dan grup mencakup tanggal mulai sebagai hari pertama. Program dengan masa berlaku yang belum disebut di katalog memakai tanggal akhir kosong. Kapasitas awal untuk program tanpa angka kapasitas adalah satu peserta. Admin bisa mengubah ketentuan di **Layanan & Paket**.
 - Profil yang baru didaftarkan langsung tersedia untuk proses internal. Ringkasan dibentuk dari data operasional yang tercatat di aplikasi.
+- Admin dapat memilih **Hapus** di Data Murid, Data Pelatih, atau Keanggotaan. Konfirmasi mengeluarkan baris dari daftar operasional. Gunakan **Dihapus → Pulihkan** di halaman yang sama untuk mengembalikannya. Riwayat absensi, invoice, pembayaran, dan honor tetap tersimpan. Menghapus keanggotaan tidak membatalkan tagihan.
+- Pulihkan murid untuk menampilkan kembali paketnya. Paket yang sebelumnya dihapus satu per satu tetap perlu dipulihkan lewat Keanggotaan. Selesaikan dahulu jadwal yang masih berjalan atau mendatang. Untuk profil yang masih dipakai, periksa juga grup latihan dan akun aktif.
 
 ## Menjalankan dari source
 

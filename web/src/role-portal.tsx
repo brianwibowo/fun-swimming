@@ -8,7 +8,6 @@ import {
 } from "lucide-react";
 import { api, type Lesson, type Session, type Plan } from "./model";
 import { shortButton } from "./club-view";
-import { Field } from "./forms";
 import { ProfileMenu } from "./profile-menu";
 import { NavigationSidebar } from "./navigation-sidebar";
 import { ThemeSwitch } from "./theme-switch";
@@ -197,34 +196,13 @@ export function RolePortal({
           </div>
         </div>
         <div className="content">
-          <header className="heading">
-            <div>
-              <h1>{title}</h1>
-            </div>
-            {!coach &&
-              (data?.students?.length ?? 0) > 1 &&
-              child &&
-              page !== "settings" &&
-              page !== "plans" && (
-                <Field label="Profil siswa">
-                  <select
-                    aria-label="Profil siswa"
-                    value={child.id}
-                    onChange={(e) => {
-                      selectBooking(undefined);
-                      setChild(Number(e.target.value));
-                      notify("");
-                    }}
-                  >
-                    {data?.students?.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              )}
-          </header>
+          {(coach || !child || section !== "dashboard") && (
+            <header className="heading">
+              <div>
+                <h1>{title}</h1>
+              </div>
+            </header>
+          )}
           {message && (
             <p className="inset" role="status">
               {message}
@@ -243,6 +221,7 @@ export function RolePortal({
               {shortButton(
                 "Coba lagi",
                 () => void reload().catch((e) => setError(e.message)),
+                "accent",
               )}
             </p>
           ) : !data ? (
@@ -263,6 +242,12 @@ export function RolePortal({
                   key={child.id}
                   selectedBooking={selectedBooking}
                   student={child}
+                  profiles={data.students ?? []}
+                  selectProfile={(id) => {
+                    selectBooking(undefined);
+                    setChild(id);
+                    notify("");
+                  }}
                   view={
                     page === "history"
                       ? "Riwayat & progres"

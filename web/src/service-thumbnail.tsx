@@ -88,6 +88,7 @@ export function ServiceThumbnail({
           <button
             type="button"
             className="secondary"
+            data-tone="accent"
             disabled={busy}
             title="JPG, PNG, atau WEBP hingga 5 MB"
             onClick={() => input.current?.click()}
@@ -99,6 +100,7 @@ export function ServiceThumbnail({
             <button
               type="button"
               className="icon"
+              data-tone="danger"
               aria-label={"Hapus gambar " + plan.program}
               title="Hapus gambar"
               disabled={busy}
@@ -121,7 +123,12 @@ export function ServiceThumbnail({
             <button className="secondary" disabled={busy} onClick={() => setConfirm(false)}>
               Batal
             </button>
-            <button className="primary" disabled={busy} onClick={() => void change()}>
+            <button
+              className="primary"
+              data-tone="danger"
+              disabled={busy}
+              onClick={() => void change()}
+            >
               Hapus gambar
             </button>
           </div>
