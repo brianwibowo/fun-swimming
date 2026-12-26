@@ -18,15 +18,15 @@ Pelatih mengisi absensi dan evaluasi pada sesi yang ditugaskan kepadanya. Akun *
 
 1. Buka **Data murid**. Cari nama, wali, atau nomor WhatsApp sebelum memilih **Daftarkan murid**. Beberapa anak bisa memakai nomor kontak wali yang sama. Untuk memberikan akses portal, pilih **Buat akses siswa** di profil murid yang baru didaftarkan, lalu isi email dan sandi keluarga. Akun langsung tertaut ke profil tersebut.
 2. Di profil murid, pilih **Tambah paket**, pilih paket dan tanggal mulai, lalu periksa jatah dan masa berlaku. Paket menyimpan salinan ketentuan katalog saat diterbitkan.
-3. Pilih **Jadwalkan sesi** dari paket di profil murid untuk memilih pertemuan yang masih tersedia. Untuk pembayaran, **Catat pembayaran** membuka invoice paket tersebut. Admin juga dapat mengatur peserta dari **Jadwal & Sesi**. Saldo sesi terpakai ketika murid hadir.
+3. Pilih **Jadwalkan sesi** dari paket di profil murid untuk memilih pertemuan yang masih tersedia. Untuk pembayaran, **Catat pembayaran** membuka invoice paket tersebut. Admin juga dapat mengatur peserta dari **Jadwal & Sesi**. Setiap jadwal menahan satu kuota sampai kehadiran dicatat. Saldo sesi terpotong saat murid hadir. Sistem menolak waktu latihan yang saling bertabrakan untuk murid yang sama, termasuk saat memakai dua paket berbeda.
 4. Setelah latihan dimulai, pilih status per murid lalu simpan. Seluruh daftar yang diubah dalam sekali simpan diproses dalam satu transaksi. Riwayat pertemuan di profil murid mencatat waktu koreksi, perubahan status, dan saldo setelah setiap perubahan.
-5. Untuk memindahkan jadwal, buka pertemuan asal, pilih **Pindahkan peserta ke pertemuan lain**, lalu simpan. Sistem mengembalikan sesi yang telah terpakai dan mendaftarkan peserta ke jadwal pengganti dalam satu transaksi. Pertemuan pengganti harus masuk dalam masa berlaku paket. Tambahkan paket baru di profil untuk perpanjangan.
+5. Untuk memindahkan jadwal, buka pertemuan asal, pilih **Pindahkan peserta ke pertemuan lain**, lalu simpan. Sistem mengembalikan sesi yang telah terpakai dan mendaftarkan peserta ke jadwal pengganti dalam satu transaksi. Pertemuan pengganti harus masuk dalam masa berlaku paket dan belum selesai. Untuk booking lama dengan paket habis, pilih **Ganti paket peserta** di daftar hadir sebelum mencatat Hadir. Pilih paket lain milik murid tersebut dengan program, masa berlaku, dan kuota yang sesuai. Tambahkan paket baru di profil untuk perpanjangan.
 
 6. Di kalender atau daftar sesi, buka pertemuan lalu pilih **Laporan latihan**. Pilih nama murid yang hadir, cek riwayat, isi **Exercise** dan **Result**, lalu pilih **Simpan & publikasikan**. Draf tiap murid tetap ada selama pertemuan terbuka. Keluarga hanya melihat hasil yang sudah terbit untuk anak yang tertaut.
-7. Di **Keuangan → Pembayaran**, buka nomor invoice untuk mencatat cicilan atau pelunasan. Koreksi penerimaan membutuhkan alasan dan menyimpan riwayat. Invoice yang dibatalkan dapat diganti untuk paket yang sama. Paket lama tanpa invoice bisa ditagihkan manual.
-8. Di **Katalog Layanan**, booking untuk peserta baru atau murid terdaftar membuat invoice. Untuk peserta baru, daftarkan murid lalu tautkan invoice ke profilnya untuk mengaktifkan paket.
+7. Di **Keuangan → Pembayaran**, buka nomor invoice untuk mencatat cicilan atau pelunasan. Koreksi penerimaan membutuhkan alasan dan menyimpan riwayat. Pembatalan invoice tetap mempertahankan jadwal dan paket agar admin dapat menerbitkan tagihan pengganti. Bila layanan juga dibatalkan, perbarui keduanya secara terpisah. Paket lama tanpa invoice bisa ditagihkan manual.
+8. Di **Katalog Layanan**, booking untuk peserta baru atau murid terdaftar membuat invoice. Untuk peserta baru, daftarkan murid lalu tautkan invoice ke profilnya untuk mengaktifkan paket. Jam pada booking adalah permintaan. Setelah profil tertaut, buka **Jadwalkan sesi** dari invoice untuk mengonfirmasi slot di kelas yang tersedia atau membuat kelas sekaligus memasukkan murid.
 9. Di **Jadwal & Sesi**, gunakan **Rekap kehadiran** atau **Perkembangan murid** untuk menelusuri riwayat lintas pertemuan. Di portal Siswa, pilih **Riwayat & progres** untuk membuka perkembangan anak yang dipilih.
-10. Di **Data Pelatih**, isi profil dan lisensi sebelum penugasan. Pelatih nonaktif tetap tercantum di riwayat.
+10. Di **Data Pelatih**, isi profil dan lisensi sebelum penugasan. Selesaikan atau alihkan seluruh sesi yang masih berjalan atau akan datang sebelum menonaktifkan pelatih. Pelatih nonaktif tetap tercantum di riwayat.
 
 ## Panduan revisi FSC v1.5
 
@@ -34,7 +34,7 @@ Pelatih mengisi absensi dan evaluasi pada sesi yang ditugaskan kepadanya. Akun *
 - Di **Jadwal & Sesi → Grup latihan**, atur anggota, kategori, pelatih dan **Lokasi / lapangan**. Saat menjadwalkan pertemuan, pilih grup lalu paket yang sesuai untuk tiap peserta. Mengubah anggota grup tidak mengubah peserta pada sesi yang sudah dibuat. Migrasi mengambil anggota awal dari pertemuan terakhir setiap grup. Periksa kembali daftar tersebut sebelum membuat sesi baru.
 - Jadwal bisa disimpan dengan pelatih **Belum ditentukan** atau nama manual. Hanya pelatih yang dipilih dari daftar resmi yang mendapat akses ke sesi, bisa dicatat kehadirannya sebagai pelatih, dan masuk rekap honor.
 - **Pusat pengingat** di ikon lonceng menampilkan jadwal dan laporan baru untuk akun Siswa yang sesuai. Setiap menit sistem memeriksa sesi yang telah selesai dalam WIB. Pelatih terdaftar mendapat pengingat untuk tiap murid yang hadir dan belum punya laporan. Setelah publikasi, pengingat mengisi laporan hilang. Admin dapat memantau penerima dan status baca. Pengingat ini hanya di aplikasi.
-- **Keuangan** menyatukan pembayaran dan riwayat invoice. Di **Rekap penggajian → Tambah honor**, pilih pelatih dan periode. Jumlah sesi dan menit berasal dari kehadiran pelatih. Admin mengisi nominal total sesuai kesepakatan. **Tandai dibayar** mencatat satu pengeluaran pada tanggal pembayaran. Rekap untuk pelatih dan rentang tanggal yang sama tidak bisa dibuat dua kali.
+- **Keuangan** menyatukan pembayaran dan riwayat invoice. Di **Rekap penggajian → Tambah honor**, pilih pelatih dan periode. Jumlah sesi dan menit berasal dari kehadiran pelatih. Admin mengisi nominal total sesuai kesepakatan. **Tandai dibayar** mencatat satu pengeluaran pada tanggal pembayaran. Periode rekap seorang pelatih tidak boleh beririsan, termasuk tanggal pertama dan terakhir. Pembayaran rekap lama yang beririsan dengan periode yang sudah dibayar ditolak.
 - Di **Katalog Layanan**, admin dapat mengunggah, mengganti, atau menghapus gambar per jenis layanan. Foto JPG, PNG, atau WebP hingga 5 MB dan 25 megapiksel disimpan sebagai WebP di PostgreSQL. Katalog dan formulir booking memakai gambar yang sama. Pelatih dan siswa hanya dapat melihatnya.
 
 ## Aturan awal untuk konfirmasi klien
@@ -66,6 +66,8 @@ Untuk uji integrasi gunakan `npm test` dengan database lokal khusus pengembangan
 Untuk menguji login, navigasi desktop dan seluler serta interaksi tiap peran di Chromium, jalankan `npx playwright install chromium` lalu `npm run test:browser`. Jika Chrome sudah terpasang, gunakan `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. Uji browser membuat skema dan data demo sementara.
 
 Untuk mengulang uji kegunaan lintas akun dari pendaftaran sampai laporan dibaca keluarga, gunakan `PLAYWRIGHT_CHANNEL=chrome npm run test:usability`. [Hasil uji desktop dan ponsel](docs/usability/hasil.md)
+
+Jalankan `PLAYWRIGHT_CHANNEL=chrome npm run test:regression` untuk menguji skenario tambahan penjadwalan dan koreksi, booking dan honor, serta pembaruan portal lintas akun dan tab. Gunakan database uji lokal yang sama dengan rangkaian tes lainnya.
 
 ### Pratinjau pada checkout ini
 

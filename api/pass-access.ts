@@ -65,6 +65,8 @@ export class PassAccess implements OnModuleInit, OnModuleDestroy {
           });
           if (
             !current ||
+            // The booking may have switched packages since the sweep started.
+            current.passId !== b.passId ||
             current.status !== "scheduled" ||
             current.confirmedAt ||
             !current.confirmBy ||

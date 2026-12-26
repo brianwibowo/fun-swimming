@@ -6,7 +6,13 @@ import {
   type Status,
   type SwimEvaluation,
 } from "../../shared/workflow";
-import { api, displayDate, memberNumber, type Pass, type Lesson } from "./model";
+import {
+  api,
+  displayDate,
+  memberNumber,
+  type Pass,
+  type Lesson,
+} from "./model";
 import { Panel, Table, passStatus, shortButton } from "./club-view";
 import { Form, Field } from "./forms";
 import { FilterViews } from "./table-filters";
@@ -70,6 +76,20 @@ function endsAt(b: FamilyBooking) {
     ? Date.parse(b.confirmBy)
     : startsAt(b) + b.lesson.duration * 60000;
 }
+function checkInMessage(b: FamilyBooking, passes: FamilyPass[]) {
+  const pass = passes.find((p) => p.id === b.passId);
+  if (
+    !pass ||
+    pass.access !== "active" ||
+    pass.start > b.lesson.date ||
+    (pass.end && pass.end < b.lesson.date)
+  )
+    return "Paket tidak aktif untuk sesi ini. Hubungi admin untuk meninjau jadwal.";
+  if (!pass.remaining)
+    return "Sesi paket sudah habis. Hubungi admin untuk mengganti paket pada jadwal ini.";
+  return "Absensi belum tersedia.";
+}
+
 export function nextPortalRefresh(students: FamilyStudent[]) {
   const now = Date.now();
   let next = Date.parse(dayInJakarta() + "T00:00:00+07:00") + 86400000;
@@ -196,10 +216,12 @@ export function FamilyView({
         b.lesson.date + b.lesson.time,
       ),
     );
-  const nextSession =
-    agenda.find((b) => b.id === selectedBooking) ||
-    agenda.find((b) => b.canCheckIn) ||
-    agenda[0];
+  const requested = agenda.find((b) => b.id === selectedBooking);
+  const currentSession = agenda.find((b) => b.canCheckIn);
+  const sessions =
+    currentSession && requested && currentSession !== requested
+      ? [currentSession, requested]
+      : [currentSession ?? requested ?? agenda[0]].filter(Boolean);
   const attendedToday = student.bookings.filter(
     (b) =>
       b.status === "present" &&
@@ -254,8 +276,8 @@ export function FamilyView({
         <div className="dashboard-panels">
           <Panel title="Jadwal dan kehadiran" sub={student.name}>
             <div className="portal-list">
-              {nextSession && (
-                <div>
+              {sessions.map((nextSession) => (
+                <div key={nextSession.id}>
                   <strong>
                     {nextSession.lesson.groupName || nextSession.lesson.program}
                   </strong>
@@ -283,10 +305,10 @@ export function FamilyView({
                       }}
                     />
                   ) : (
-                    <p>Absensi belum tersedia.</p>
+                    <p>{checkInMessage(nextSession, student.passes)}</p>
                   )}
                 </div>
-              )}
+              ))}
               {attendedToday.map((b) => (
                 <div key={b.id}>
                   <strong>{b.lesson.groupName || b.lesson.program}</strong>
@@ -296,7 +318,7 @@ export function FamilyView({
                   <span className="badge">Absensi tercatat</span>
                 </div>
               ))}
-              {!nextSession && !attendedToday.length && (
+              {!sessions.length && !attendedToday.length && (
                 <p>Belum ada sesi terjadwal.</p>
               )}
             </div>
@@ -420,10 +442,13 @@ function PackageDetails({
 }) {
   const used = pass.credits - pass.remaining;
   const usage = Math.round((100 * used) / pass.credits);
+  const firstActiveDay = today < pass.start ? pass.start : today;
   const daysRemaining = pass.end
     ? Math.max(
         0,
-        Math.floor((Date.parse(pass.end) - Date.parse(today)) / 86400000) + 1,
+        Math.floor(
+          (Date.parse(pass.end) - Date.parse(firstActiveDay)) / 86400000,
+        ) + 1,
       )
     : null;
   const duration = pass.end
@@ -443,7 +468,9 @@ function PackageDetails({
     )[0]?.lesson;
   const coach =
     upcoming?.coach ||
-    bookings.find((b) => b.passId === pass.id && b.reportedAt)?.lesson.coach;
+    bookings.find(
+      (b) => b.passId === pass.id && b.status === "present" && b.reportedAt,
+    )?.lesson.coach;
   return (
     <>
       <div>

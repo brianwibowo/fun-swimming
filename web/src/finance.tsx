@@ -28,6 +28,7 @@ import {
 import { BillingPicker, type BillingChoice } from "./billing-picker";
 import { Field, Form } from "./forms";
 import { parseRupiah, RupiahInput } from "./rupiah-input";
+import { reservationSchedule } from "./reservations";
 import { Metrics, Panel, Table, StatusBadge, shortButton } from "./club-view";
 
 export const invoiceNumber = (i: Invoice) =>
@@ -91,18 +92,18 @@ export function Finance({
   const rows = desk.invoices
     .map((i) => {
       const p = i.passId === null ? undefined : profiles.passes.get(i.passId);
-      const name =
-        i.reservation?.name ??
-        (p && profiles.students.get(p.studentId)?.name) ??
-        "—";
-      return { i, pass: { name: i.reservation?.plan ?? p?.name ?? "—" }, name };
+      const student = p && profiles.students.get(p.studentId);
+      const name = i.reservation?.name ?? student?.name ?? "—";
+      const memberId = student ? memberNumber(student) : "";
+      return { i, plan: i.reservation?.plan ?? p?.name ?? "—", name, student, memberId };
     })
     .filter(
-      ({ i, pass, name }) =>
+      ({ i, plan, name, student, memberId }) =>
         (!filter || status(i) === filter) &&
-        (invoiceNumber(i) + name + pass.name)
+        [invoiceNumber(i), name, plan, student?.name, memberId]
+          .join(" ")
           .toLowerCase()
-          .includes(search.toLowerCase()),
+          .includes(search.trim().toLowerCase()),
     );
   return (
     <>
@@ -229,16 +230,20 @@ export function Finance({
                   "Tagihan",
                   "Diterima",
                   "Status",
+                  "Profil murid",
+                  "ID anggota",
                 ],
-                rows.map(({ i, pass, name }) => [
+                rows.map(({ i, plan, name, student, memberId }) => [
                   invoiceNumber(i),
                   name,
-                  pass.name,
+                  plan,
                   i.issued,
                   i.due,
                   i.amount,
                   received(i),
                   status(i),
+                  student?.name ?? "",
+                  memberId,
                 ]),
               )
             }
@@ -256,7 +261,7 @@ export function Finance({
             ]}
             empty={!rows.length ? "Belum ada invoice yang cocok." : undefined}
           >
-            {({ i, pass, name }) => (
+            {({ i, plan, name, student, memberId }) => (
               <tr key={i.id}>
                 <td>
                   <button
@@ -268,7 +273,10 @@ export function Finance({
                 </td>
                 <td>
                   {name}
-                  <small>{pass.name}</small>
+                  {student && student.name !== name && (
+                    <small>Profil · {student.name} · {memberId}</small>
+                  )}
+                  <small>{plan}</small>
                 </td>
                 <td>{displayDate(i.due)}</td>
                 <td>{rupiah(i.amount)}</td>
@@ -450,16 +458,22 @@ export function InvoiceDetail({
   invoice: i,
   pay = false,
   refresh,
+  schedule,
 }: {
   desk: Desk;
   invoice: Invoice;
   pay?: boolean;
   refresh: () => Promise<void>;
+  schedule: (passId: number) => void;
 }) {
   const { students, passes } = useMemo(() => billingProfiles(desk), [desk]);
   const pass = i.passId === null ? undefined : passes.get(i.passId);
   const student = pass && students.get(pass.studentId);
   const r = i.reservation;
+  const booking = useMemo(
+    () => r && !i.cancelled ? reservationSchedule(desk)(i) : null,
+    [desk, i, r],
+  );
   const balance = invoiceBalance(i);
   const [action, setAction] = useState<"cancel" | number | null>(null);
   const [message, setMessage] = useState("");
@@ -519,13 +533,41 @@ export function InvoiceDetail({
       {r && (
         <p className="inset">
           <span>
-            {displayDate(r.date)} · {r.time} WIB · {r.location}
+            Permintaan · {displayDate(r.date)} · {r.time} WIB · {r.location}
           </span>{" "}
           <span>
             {r.coach || "Pelatih belum ditentukan"} · WhatsApp {r.phone}
           </span>
           {r.notes && <small>{r.notes}</small>}
         </p>
+      )}
+      {r && student && (
+        <p className="no-print">
+          Profil tertaut · <b>{student.name}</b> · {memberNumber(student)}
+        </p>
+      )}
+      {booking && (
+        <div className="inset">
+          <strong>{booking.label}</strong>
+          {booking.lesson ? (
+            <span>
+              {displayDate(booking.lesson.date)} · {booking.lesson.time} WIB ·{" "}
+              {booking.lesson.coach} · {booking.lesson.location}
+            </span>
+          ) : (
+            <span>Slot latihan belum dikonfirmasi.</span>
+          )}
+          {booking.pass && action === null && (
+            <button
+              className="secondary no-print"
+              type="button"
+              data-tone="accent"
+              onClick={() => schedule(booking.pass.id)}
+            >
+              Jadwalkan sesi
+            </button>
+          )}
+        </div>
       )}
       <div className="invoice-totals">
         <span>
@@ -538,7 +580,12 @@ export function InvoiceDetail({
           Sisa tagihan <b>{rupiah(balance)}</b>
         </span>
       </div>
-      {i.cancelled && <p>Alasan pembatalan: {i.cancelled}</p>}
+      {i.cancelled && (
+        <p>
+          Alasan pembatalan · {i.cancelled}
+          {pass && " Pembatalan invoice tidak mengubah paket atau jadwal murid."}
+        </p>
+      )}
       <div className="payment-heading no-print">
         <CreditCard size={20} aria-hidden />
         <div>
@@ -689,6 +736,12 @@ export function InvoiceDetail({
               <p>
                 Invoice <b>{invoiceNumber(i)}</b> untuk{" "}
                 {r?.name ?? student?.name} akan dibatalkan.
+                {pass && (
+                  <strong>
+                    {" "}Paket dan jadwal murid tetap tersimpan. Bila pesanan
+                    juga batal, periksa jadwal dan keanggotaan murid.
+                  </strong>
+                )}
               </p>
             )}
             <Form

@@ -55,6 +55,7 @@ export type Pass = {
   studentId: number;
 };
 export type Booking = {
+  _count: { changes: number };
   reportedAt: string | null;
   evaluation: SwimEvaluation;
   confirmedAt: string | null;
@@ -144,6 +145,8 @@ export type Payment = {
   voidReason: string;
 };
 export type ServiceReservation = {
+  coachId: number | null;
+  planId: number | null;
   name: string;
   guardian: string;
   phone: string;

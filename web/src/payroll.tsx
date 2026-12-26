@@ -2,12 +2,25 @@ import { useState } from "react";
 import { dayInJakarta } from "../../shared/workflow";
 import { api, displayDate, rupiah, type Desk, type Payroll } from "./model";
 import { Field, Form } from "./forms";
+import { parseRupiah, RupiahInput } from "./rupiah-input";
 import { Panel, Table, StatusBadge, shortButton } from "./club-view";
 import { Dialog } from "./dialog";
 import { TableFilters, options } from "./table-filters";
 
 const period = (p: Payroll) =>
   displayDate(p.start) + " – " + displayDate(p.end);
+
+function overlap(
+  payrolls: Payroll[],
+  current: Pick<Payroll, "coachId" | "start" | "end">,
+) {
+  return payrolls.find(
+    (p) =>
+      p.coachId === current.coachId &&
+      p.start <= current.end &&
+      p.end >= current.start,
+  );
+}
 
 function NewPayroll({
   desk,
@@ -21,6 +34,10 @@ function NewPayroll({
   const [end, setEnd] = useState(today);
   const [coachId, setCoach] = useState(0);
   const [requestKey] = useState(() => crypto.randomUUID());
+  const prior =
+    start && end && start <= end
+      ? overlap(desk.payrolls, { coachId, start, end })
+      : undefined;
   const sessions = desk.lessons.filter(
     (l) =>
       l.coachId === coachId &&
@@ -31,12 +48,13 @@ function NewPayroll({
   return (
     <Form
       label="Simpan rekap"
+      disabled={!!prior}
       submit={async (v) => {
         await api("payrolls", "POST", {
           coachId,
           start,
           end,
-          amount: Number(v.amount),
+          amount: parseRupiah(v.amount),
           requestKey,
         });
         await saved();
@@ -82,8 +100,15 @@ function NewPayroll({
           {sessions.reduce((sum, l) => sum + l.duration, 0)} menit.
         </p>
       )}
+      {prior && (
+        <p role="alert" className="error">
+          Periode ini bertumpang tindih dengan rekap #{prior.id} (
+          {period(prior)}). Pilih tanggal lain agar honor tidak dihitung dua
+          kali.
+        </p>
+      )}
       <Field label="Nominal honor (Rp)">
-        <input type="number" name="amount" min={1} max={2000000000} required />
+        <RupiahInput name="amount" min={1} />
       </Field>
       <small>Pengeluaran tercatat saat honor ditandai dibayar.</small>
     </Form>
@@ -100,6 +125,13 @@ export function PayrollSummary({
   const [query, search] = useState("");
   const [status, setStatus] = useState("");
   const [dialog, open] = useState<Payroll | "new" | null>(null);
+  const paid =
+    dialog && dialog !== "new"
+      ? overlap(
+          desk.payrolls.filter((p) => p.expense),
+          dialog,
+        )
+      : undefined;
   const saved = async () => {
     await reload();
     open(null);
@@ -165,6 +197,7 @@ export function PayrollSummary({
             <Form
               label="Catat pembayaran honor"
               tone="success"
+              disabled={!!paid}
               submit={async (v) => {
                 await api("payrolls/" + dialog.id + "/pay", "PUT", {
                   date: v.date,
@@ -176,6 +209,12 @@ export function PayrollSummary({
                 {dialog.coachName} · {period(dialog)}
               </p>
               <h3>{rupiah(dialog.amount)}</h3>
+              {paid && (
+                <p role="alert" className="error">
+                  Sebagian atau seluruh periode ini sudah dibayar melalui rekap{" "}
+                  #{paid.id} ({period(paid)}).
+                </p>
+              )}
               <Field label="Tanggal pembayaran">
                 <input
                   type="date"

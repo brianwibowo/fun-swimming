@@ -1,4 +1,6 @@
 import { AssignmentFields, assignmentValues } from "./swim-groups";
+import { availability, stillOpen } from "./availability";
+import { reservationSchedule } from "./reservations";
 import { parseRupiah, RupiahInput } from "./rupiah-input";
 import React, { useState } from "react";
 import {
@@ -18,6 +20,7 @@ import {
   type Lesson,
   type Plan,
   type Pass,
+  type ServiceReservation,
 } from "./model";
 
 type RecordValues = Record<string, string>;
@@ -436,7 +439,7 @@ export function EditPlan({ plan: p, saved }: { plan?: Plan; saved: Saved }) {
           name: v.name,
           credits: +v.credits,
           capacity: +v.capacity,
-          price: +v.price,
+          price: parseRupiah(v.price),
           days: v.days ? +v.days : null,
         });
         await saved("Katalog diperbarui.");
@@ -477,7 +480,6 @@ export function EditPlan({ plan: p, saved }: { plan?: Plan; saved: Saved }) {
         [
           ["credits", "Jumlah sesi", p?.credits ?? 4, 1, 1000],
           ["capacity", "Kapasitas pertemuan", p?.capacity ?? 1, 1, 200],
-          ["price", "Harga katalog (Rp)", p?.price, 0, 2000000000],
           ["days", "Masa berlaku (hari, opsional)", p?.days, 1, 3650],
         ] as const
       ).map(([name, label, v, min, max]) => (
@@ -492,6 +494,9 @@ export function EditPlan({ plan: p, saved }: { plan?: Plan; saved: Saved }) {
           />
         </Field>
       ))}
+      <Field label="Harga katalog (Rp)">
+        <RupiahInput name="price" defaultValue={p?.price} />
+      </Field>
     </Form>
   );
 }
@@ -500,11 +505,13 @@ export function NewLesson({
   saved,
   lesson,
   forPass,
+  requested,
 }: {
   desk: Desk;
   saved: Saved;
   lesson?: Lesson;
   forPass?: Pass;
+  requested?: ServiceReservation;
 }) {
   const plans = desk.plans.filter(
     (p) => p.enabled && (!forPass || p.program === forPass.program),
@@ -516,7 +523,16 @@ export function NewLesson({
   const firstDate = forPass && forPass.start > today ? forPass.start : today;
   const p = plans.find((p) => p.id === plan);
   const [groupId, setGroup] = useState(lesson?.groupId ?? 0);
-  const [date, setDate] = useState(lesson?.date ?? firstDate);
+  const [date, setDate] = useState(
+    lesson?.date ?? requested?.date ?? firstDate,
+  );
+  const schedule = React.useMemo(
+    () => availability(desk.lessons),
+    [desk.lessons],
+  );
+  const requestedCoach = desk.coaches.find(
+    (c) => c.id === requested?.coachId && c.active,
+  );
   const groups = desk.swimGroups.filter(
     (g) => g.program === (lesson?.program ?? p?.program),
   );
@@ -525,20 +541,31 @@ export function NewLesson({
   const roster = group && !lesson && !forPass ? group.members : [];
   return (
     <Form
-      label={lesson ? "Simpan jadwal" : "Buat pertemuan"}
+      label={
+        lesson
+          ? "Simpan jadwal"
+          : forPass
+            ? "Buat pertemuan dan daftarkan murid"
+            : "Buat pertemuan"
+      }
       submit={async (v) => {
-        if (
-          forPass &&
-          Date.parse(v.date + "T" + v.time + ":00+07:00") +
-            Number(v.duration) * 60000 <=
-            Date.now()
-        )
+        const slot = {
+          date: v.date,
+          time: v.time,
+          duration: Number(v.duration),
+        };
+        if (forPass && !stillOpen(slot))
           throw new Error("Pilih waktu pertemuan yang masih akan berlangsung.");
+        if (forPass && schedule.clashes(forPass.studentId, slot))
+          throw new Error(
+            "Murid sudah memiliki jadwal pada waktu ini. Pilih waktu lain.",
+          );
         const l = await api<Lesson>(
           lesson ? "lessons/" + lesson.id : "lessons",
           lesson ? "PUT" : "POST",
           {
             ...(!lesson ? { planId: Number(v.plan) } : {}),
+            singlePassId: forPass?.id,
             ...assignmentValues(v),
             groupId: group?.id ?? null,
             groupVersion: group?.version,
@@ -606,7 +633,9 @@ export function NewLesson({
       <AssignmentFields
         key={groupId}
         desk={desk}
-        coachId={useDefaults ? group.coachId : lesson?.coachId}
+        coachId={
+          useDefaults ? group.coachId : (lesson?.coachId ?? requestedCoach?.id)
+        }
         manualCoach={
           useDefaults
             ? group.manualCoach
@@ -614,7 +643,11 @@ export function NewLesson({
               ? lesson?.coach
               : null
         }
-        location={useDefaults ? group.location : lesson?.location}
+        location={
+          useDefaults
+            ? group.location
+            : (lesson?.location ?? requested?.location)
+        }
       />
       <div className="pair">
         <Field label="Tanggal">
@@ -629,7 +662,12 @@ export function NewLesson({
           />
         </Field>
         <Field label="Mulai (WIB)">
-          <input type="time" name="time" required defaultValue={lesson?.time} />
+          <input
+            type="time"
+            name="time"
+            required
+            defaultValue={lesson?.time ?? requested?.time}
+          />
         </Field>
       </div>
       <Field label="Durasi (menit)">
@@ -655,7 +693,7 @@ export function NewLesson({
               (pass) =>
                 pass.studentId === studentId &&
                 pass.access === "active" &&
-                pass.remaining > 0 &&
+                schedule.remaining(pass) > 0 &&
                 pass.start <= date &&
                 (!pass.end || date <= pass.end) &&
                 pass.program === p?.program,
@@ -673,7 +711,8 @@ export function NewLesson({
                   </option>
                   {passes.map((pass) => (
                     <option key={pass.id} value={pass.id}>
-                      {pass.name} #{pass.id} · sisa {pass.remaining}
+                      {pass.name} #{pass.id} · tersedia{" "}
+                      {schedule.remaining(pass)}
                     </option>
                   ))}
                 </select>
@@ -696,19 +735,10 @@ function canConfirm(b: Lesson["bookings"][number]) {
     !archivedBooking(b) &&
     b.status === "scheduled" &&
     b.pass.access === "active" &&
+    b.pass.remaining > 0 &&
     !b.confirmedAt &&
     !!b.confirmBy &&
     Date.parse(b.confirmBy) > Date.now()
-  );
-}
-function passMatchesLesson(p: Pass, l: Lesson) {
-  return (
-    p.program === l.program &&
-    p.access === "active" &&
-    p.remaining > 0 &&
-    p.start <= l.date &&
-    (!p.end || p.end >= l.date) &&
-    !l.bookings.some((b) => b.studentId === p.studentId)
   );
 }
 function rosterSize(l: Lesson) {
@@ -720,25 +750,39 @@ function rosterSize(l: Lesson) {
 export function ScheduleStudent({
   desk,
   pass,
-  reload,
   booked,
 }: {
   desk: Desk;
   pass: Pass;
-  reload: () => Promise<void>;
   booked: (lessonId: number) => Promise<void>;
 }) {
   const [creating, setCreating] = useState(false);
-  const [selected, choose] = useState<number>();
+  const schedule = availability(desk.lessons);
+  const free = schedule.remaining(pass);
+  const invoice = desk.invoices.find(
+    (i) => !i.cancelled && i.passId === pass.id,
+  );
+  const requested =
+    invoice?.reservation &&
+    invoice.reservation.date >= dayInJakarta() &&
+    reservationSchedule(desk)(invoice).pass
+      ? invoice.reservation
+      : undefined;
   const choices = desk.lessons
     .filter(
       (l) =>
-        Date.parse(l.date + "T" + l.time + ":00+07:00") + l.duration * 60000 >
-          Date.now() &&
-        rosterSize(l) < l.capacity &&
-        passMatchesLesson(pass, l),
+        stillOpen(l) && rosterSize(l) < l.capacity && schedule.matches(pass, l),
     )
     .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  const suggested =
+    requested &&
+    choices.find(
+      (l) =>
+        l.date === requested.date &&
+        l.time === requested.time &&
+        (!requested.coachId || l.coachId === requested.coachId) &&
+        l.location === requested.location,
+    );
   const canCreate = desk.plans.some(
     (p) => p.enabled && p.program === pass.program,
   );
@@ -747,8 +791,24 @@ export function ScheduleStudent({
     <>
       <p className="inset">
         <b>{student?.name}</b> · {pass.name} · {pass.remaining} sesi tersisa
+        <small>
+          {pass.remaining - free} terjadwal · {Math.max(free, 0)} bisa
+          dijadwalkan
+        </small>
+        {requested && (
+          <small>
+            Permintaan booking · {displayDate(requested.date)} ·{" "}
+            {requested.time} WIB · {requested.location} ·{" "}
+            {requested.coach || "Belum ada pelatih"}
+          </small>
+        )}
       </p>
-      {creating ? (
+      {free <= 0 ? (
+        <p>
+          Seluruh sisa sesi sudah terjadwal. Pindahkan peserta dari sesi asal
+          atau gunakan paket lain.
+        </p>
+      ) : creating ? (
         <>
           <button className="secondary" onClick={() => setCreating(false)}>
             Kembali ke pilihan sesi
@@ -756,11 +816,8 @@ export function ScheduleStudent({
           <NewLesson
             desk={desk}
             forPass={pass}
-            saved={async (_msg, id) => {
-              await reload();
-              choose(id);
-              setCreating(false);
-            }}
+            requested={requested}
+            saved={(_msg, id) => booked(id!)}
           />
         </>
       ) : (
@@ -779,17 +836,18 @@ export function ScheduleStudent({
               <Field label="Sesi yang tersedia">
                 <select
                   name="lesson"
-                  value={
-                    choices.some((l) => l.id === selected)
-                      ? selected
-                      : choices[0].id
+                  required
+                  defaultValue={
+                    suggested?.id ?? (requested ? "" : choices[0].id)
                   }
-                  onChange={(e) => choose(Number(e.target.value))}
                 >
+                  {requested && !suggested && (
+                    <option value="">Pilih jadwal alternatif</option>
+                  )}
                   {choices.map((l) => (
                     <option key={l.id} value={l.id}>
                       {displayDate(l.date)} · {l.time} WIB ·{" "}
-                      {l.groupName || l.program} · {l.coach}
+                      {l.groupName || l.program} · {l.coach} · {l.location}
                     </option>
                   ))}
                 </select>
@@ -822,8 +880,32 @@ export function Attendance({
   refresh: Saved;
   openStudent?: (id: number) => void;
 }) {
-  const [draft, setDraft] = useState<Record<number, Status>>({});
-  const options = desk?.passes.filter((p) => passMatchesLesson(p, l)) ?? [];
+  const [draft, setDraft] = useState<
+    Record<number, { status: Status; version: number }>
+  >({});
+  const [coach, setCoach] = useState<{ status: Status; previous: Status }>();
+  const schedule = React.useMemo(
+    () => availability(desk?.lessons ?? []),
+    [desk?.lessons],
+  );
+  const options = desk?.passes.filter((p) => schedule.matches(p, l)) ?? [];
+  const stale =
+    l.bookings.some((b) => draft[b.id] && draft[b.id].version !== b.version) ||
+    (coach && coach.previous !== l.coachAttendance);
+  const canVerify = (b: Lesson["bookings"][number]) => {
+    if (!desk || !canConfirm(b)) return false;
+    const pass = desk.passes.find((p) => p.id === b.passId);
+    // This booking is already included in reservations for its pass.
+    return (
+      pass &&
+      schedule.remaining(pass) >= 0 &&
+      !schedule.clashes(b.studentId, l, l.id)
+    );
+  };
+  const confirmable = l.bookings.filter(canVerify);
+  const pending = l.bookings.filter(
+    (b) => !archivedBooking(b) && b.status === "scheduled",
+  );
   const occupied = rosterSize(l);
   return (
     <>
@@ -840,13 +922,14 @@ export function Attendance({
         <Form
           label="Simpan kehadiran"
           tone="success"
+          disabled={stale}
           submit={async (v) => {
+            if (stale) return;
             const entries = l.bookings
-              .filter((b) => draft[b.id] && draft[b.id] !== b.status)
+              .filter((b) => draft[b.id] && draft[b.id].status !== b.status)
               .map((b) => ({
                 bookingId: b.id,
-                status: draft[b.id],
-                version: b.version,
+                ...draft[b.id],
               }));
             if (
               entries.length ||
@@ -858,12 +941,22 @@ export function Attendance({
                 previousCoachStatus: l.coachAttendance,
               });
             setDraft({});
+            setCoach(undefined);
             await refresh("Kehadiran tersimpan.", l.id);
           }}
         >
           {l.coachId && (
             <Field label={"Kehadiran pelatih · " + l.coach}>
-              <select name="coachStatus" defaultValue={l.coachAttendance}>
+              <select
+                name="coachStatus"
+                value={coach?.status ?? l.coachAttendance}
+                onChange={(event) =>
+                  setCoach({
+                    status: event.target.value as Status,
+                    previous: l.coachAttendance,
+                  })
+                }
+              >
                 {(["scheduled", "present", "excused", "absent"] as const).map(
                   (k) => (
                     <option key={k} value={k}>
@@ -897,9 +990,15 @@ export function Attendance({
               <select
                 aria-label={"Kehadiran " + b.student.name}
                 disabled={!!b.replacement || archivedBooking(b)}
-                value={draft[b.id] ?? b.status}
+                value={draft[b.id]?.status ?? b.status}
                 onChange={(e) =>
-                  setDraft({ ...draft, [b.id]: e.target.value as Status })
+                  setDraft({
+                    ...draft,
+                    [b.id]: {
+                      status: e.target.value as Status,
+                      version: b.version,
+                    },
+                  })
                 }
               >
                 {Object.entries(statuses).map(([k, v]) => (
@@ -910,12 +1009,36 @@ export function Attendance({
               </select>
             </div>
           ))}
+          {stale && (
+            <p role="alert" className="inset">
+              Ada perubahan sejak draf ini dibuat. Periksa data terbaru sebelum
+              menyimpan.
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  setDraft({});
+                  setCoach(undefined);
+                }}
+              >
+                Gunakan kehadiran terbaru
+              </button>
+            </p>
+          )}
         </Form>
       }
-      {desk && l.bookings.some(canConfirm) && (
+      {desk && pending.length > 0 && (
+        <ChangeBookingPass
+          desk={desk}
+          lesson={l}
+          pending={pending}
+          refresh={refresh}
+        />
+      )}
+      {desk && confirmable.length > 0 && (
         <details>
           <summary>Catat konfirmasi WhatsApp</summary>
-          {l.bookings.filter(canConfirm).map((b) => (
+          {confirmable.map((b) => (
             <Form
               key={b.id}
               label={"Konfirmasi · " + b.student.name}
@@ -952,7 +1075,7 @@ export function Attendance({
                   {options.map((p) => (
                     <option key={p.id} value={p.id}>
                       {desk.students.find((s) => s.id === p.studentId)?.name} ·{" "}
-                      {p.name} #{p.id} · sisa {p.remaining}
+                      {p.name} #{p.id} · tersedia {schedule.remaining(p)}
                     </option>
                   ))}
                 </select>
@@ -966,6 +1089,85 @@ export function Attendance({
           )}
         </>
       )}
+    </>
+  );
+}
+
+function ChangeBookingPass({
+  desk,
+  lesson,
+  pending,
+  refresh,
+}: {
+  desk: Desk;
+  lesson: Lesson;
+  pending: Lesson["bookings"];
+  refresh: Saved;
+}) {
+  const issue = pending.find(
+    (b) => !b.pass.remaining || b.pass.access !== "active",
+  );
+  const [choice, choose] = useState<number>();
+  const booking = pending.find((b) => b.id === choice) ?? issue ?? pending[0];
+  const slots = availability(desk.lessons, booking);
+  const choices = desk.passes.filter(
+    (p) =>
+      p.studentId === booking.studentId &&
+      p.id !== booking.passId &&
+      slots.matches(p, lesson),
+  );
+  return (
+    <>
+      {issue && (
+        <p role="status" className="inset">
+          Paket {issue.student.name} habis atau tidak aktif. Pilih paket lain
+          sebelum mencatat hadir.
+        </p>
+      )}
+      <details>
+        <summary>Ganti paket peserta</summary>
+        <Field label="Peserta terjadwal">
+          <select value={booking.id} onChange={(e) => choose(+e.target.value)}>
+            {pending.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.student.name} · {b.pass.name} #{b.passId}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {choices.length ? (
+          <Form
+            key={booking.id + "-" + booking.version}
+            label="Simpan penggantian paket"
+            submit={async (v) => {
+              await api("bookings/" + booking.id + "/pass", "PUT", {
+                passId: Number(v.pass),
+                version: booking.version,
+              });
+              await refresh(
+                "Paket peserta diganti. Saldo terpotong saat hadir.",
+                lesson.id,
+              );
+            }}
+          >
+            <Field label="Paket pengganti">
+              <select name="pass" required defaultValue="">
+                <option value="">Pilih paket lain</option>
+                {choices.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} #{p.id} · tersedia {slots.remaining(p)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </Form>
+        ) : (
+          <small>
+            Belum ada paket lain yang sesuai. Periksa jadwal dan tanggal aktif
+            paket di profil murid.
+          </small>
+        )}
+      </details>
     </>
   );
 }
@@ -984,16 +1186,13 @@ function MoveBooking({
   const b = eligible.find((b) => b.id === id) ?? eligible[0];
   if (!b) return null;
   const pass = desk.passes.find((p) => p.id === b.passId)!;
+  const slots = availability(desk.lessons, b);
   const options = desk.lessons.filter(
     (l) =>
       l.id !== lesson.id &&
-      l.program === pass.program &&
-      l.date >= pass.start &&
-      (!pass.end || l.date <= pass.end) &&
-      !l.bookings.some((other) => other.studentId === b.studentId) &&
-      l.bookings.filter(
-        (other) => !["moved", "cancelled"].includes(other.status),
-      ).length < l.capacity,
+      stillOpen(l) &&
+      slots.matches(pass, l) &&
+      rosterSize(l) < l.capacity,
   );
   return (
     <Form

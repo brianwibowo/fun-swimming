@@ -13,7 +13,7 @@ type PreviousReport = {
   coach: string;
 };
 
-type Draft = { exercise: string; result: string };
+type Draft = { exercise: string; result: string; reportedAt: string | null };
 
 function ReportEntries({
   booking,
@@ -191,8 +191,12 @@ export function ReportForm({
   const original = {
     exercise: booking.evaluation.exercise ?? "",
     result: booking.progress,
+    reportedAt: booking.reportedAt,
   };
   const draft = drafts[id] ?? original;
+  // A background refresh may deliver a newer publication for this student.
+  // Keep the text until the coach explicitly chooses which version to use.
+  const conflict = draft.reportedAt !== original.reportedAt;
   const birth = [
     student.birthPlace,
     student.birthDate && displayDate(student.birthDate),
@@ -285,13 +289,55 @@ export function ReportForm({
           {otherDrafts.map((entry) => entry.student.name).join(", ")}
         </small>
       )}
+      {conflict && (
+        <div className="inset" role="alert">
+          <strong>Laporan murid ini telah diperbarui.</strong>
+          <p>Latihan terbaru · {original.exercise || "—"}</p>
+          <p>Hasil terbaru · {original.result || "—"}</p>
+          <div className="toolbar">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() =>
+                setDrafts((current) => {
+                  const next = { ...current };
+                  delete next[id];
+                  return next;
+                })
+              }
+            >
+              Gunakan laporan terbaru
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() =>
+                setDrafts((current) => ({
+                  ...current,
+                  [id]: { ...draft, reportedAt: original.reportedAt },
+                }))
+              }
+            >
+              Pertahankan draf saya
+            </button>
+          </div>
+        </div>
+      )}
       <Form
         key={id}
         feedback={feedback}
-        disabled={upcoming || booking.status !== "present" || !drafts[id]}
+        disabled={
+          upcoming || booking.status !== "present" || !drafts[id] || conflict
+        }
         label="Simpan & publikasikan"
         submit={async () => {
-          if (upcoming || booking.status !== "present" || !drafts[id]) return;
+          if (
+            upcoming ||
+            booking.status !== "present" ||
+            !drafts[id] ||
+            conflict
+          )
+            return;
           const exercise = draft.exercise.trim();
           const result = draft.result.trim();
           if (!exercise || !result)

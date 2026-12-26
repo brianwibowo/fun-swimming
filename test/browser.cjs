@@ -381,15 +381,13 @@ async function checkEnrollment(page) {
     .slice(0, 10);
   await dialog.getByLabel("Tanggal", { exact: true }).fill(inFiveDays);
   await dialog.getByLabel("Mulai (WIB)").fill("21:37");
-  await dialog
-    .getByRole("button", { name: "Buat pertemuan", exact: true })
-    .click();
-  await dialog.getByLabel("Sesi yang tersedia").waitFor();
-  assert.match(
-    await dialog.locator("option:checked").textContent(),
-    /Kelas Uji Alur/,
-  );
-  await dialog.getByRole("button", { name: "Tambahkan ke sesi" }).click();
+  const [creation] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/api/lessons") && r.request().method() === "POST"),
+    dialog.getByRole("button", { name: "Buat pertemuan dan daftarkan murid" }).click(),
+  ]);
+  assert.equal(creation.status(), 201);
+  assert.ok(creation.request().postDataJSON().singlePassId > 0);
+  await dialog.getByRole("heading", { name: "Kelas Uji Alur", exact: true }).waitFor();
   await dialog
     .getByRole("button", { name: "Murid Uji Alur", exact: true })
     .waitFor();

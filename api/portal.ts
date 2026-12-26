@@ -13,6 +13,8 @@ import {
 import { AdminGuard, type AccountRequest } from "./auth";
 import { z } from "zod";
 import { recordAttendance } from "./attendance";
+import { checkSchedule, lockSchedules } from "./scheduling";
+import { overlaps } from "../shared/schedule";
 import { dayInJakarta } from "../shared/workflow";
 import { Db } from "./db";
 import {
@@ -131,6 +133,9 @@ export class PortalController {
           ),
           canCheckIn:
             !!checkinOpen(b) &&
+            !s.bookings.some(
+              (other) => other.status === "present" && overlaps(other.lesson, b.lesson),
+            ) &&
             s.passes.some(
               (p) =>
                 p.id === b.passId &&
@@ -167,7 +172,7 @@ export class PortalController {
         select: { lessonId: true, passId: true },
       });
       await tx.$queryRaw`SELECT id FROM "Lesson" WHERE id=${origin.lessonId} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${origin.passId} FOR UPDATE`;
+      await lockSchedules(tx, [origin.passId]);
       const b = await tx.booking.findFirstOrThrow({
         where,
         include: { lesson: true, pass: true },
@@ -184,7 +189,7 @@ export class PortalController {
         throw new ConflictException(
           "Absensi belum dibuka atau paket tidak aktif.",
         );
-      await recordAttendance(tx, b, "present");
+      await recordAttendance(tx, b, "present", b.lesson);
       if (!b.confirmedAt)
         await tx.booking.update({
           where: { id },
@@ -210,12 +215,11 @@ export class PortalController {
         },
       });
       await tx.$queryRaw`SELECT id FROM "Lesson" WHERE id=${booking.lessonId} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "Pass" WHERE id=${booking.passId} FOR UPDATE`;
+      await lockSchedules(tx, [booking.passId]);
       const b = await tx.booking.findUniqueOrThrow({
         where: { id, pass: { removedAt: null }, student: { removedAt: null } },
-        include: { pass: true },
+        include: { pass: true, lesson: true },
       });
-      if (b.confirmedAt) return { ok: true };
       if (
         b.status !== "scheduled" ||
         b.pass.access !== "active" ||
@@ -225,6 +229,8 @@ export class PortalController {
         throw new ConflictException(
           "Pertemuan ini sudah tidak bisa dikonfirmasi.",
         );
+      await checkSchedule(tx, b.pass, b.lesson, b);
+      if (b.confirmedAt) return { ok: true };
       await tx.booking.update({
         where: { id },
         data: { confirmedAt: new Date() },

@@ -3,6 +3,7 @@ dist
 web/dist
 .env*
 .local
+output
 .git
 *.dump
 **/.DS_Store

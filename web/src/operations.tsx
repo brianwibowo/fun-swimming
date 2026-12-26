@@ -152,8 +152,12 @@ export function CoachForm({
           name="active"
           defaultChecked={coach?.active ?? true}
         />{" "}
-        Aktif untuk penugasan baru
+        Pelatih aktif
       </label>
+      <small>
+        Pelatih nonaktif tidak bisa membuka sesi di portal. Alihkan jadwal
+        mendatang dan selesaikan sesi yang sedang berjalan lebih dulu.
+      </small>
     </Form>
   );
 }

@@ -22,6 +22,19 @@ const payrollInput = z.object({
   requestKey: z.uuid(),
 });
 
+function overlappingPeriod({
+  coachId,
+  start,
+  end,
+}: {
+  coachId: number;
+  start: string;
+  end: string;
+}) {
+  // Recaps include both boundary dates.
+  return { coachId, start: { lte: end }, end: { gte: start } };
+}
+
 @Controller("payrolls")
 @UseGuards(AdminGuard, OperationsGuard)
 export class PayrollController {
@@ -53,13 +66,15 @@ export class PayrollController {
         return existing;
       }
       if (coach.removedAt)
-        throw new ConflictException("Pulihkan pelatih sebelum membuat rekap baru.");
+        throw new ConflictException(
+          "Pulihkan pelatih sebelum membuat rekap baru.",
+        );
       const prior = await tx.payroll.findFirst({
-        where: { coachId: data.coachId, start: data.start, end: data.end },
+        where: overlappingPeriod(data),
       });
       if (prior)
         throw new ConflictException(
-          "Rekap pelatih untuk periode ini sudah ada.",
+          `Periode honor bertumpang tindih dengan rekap #${prior.id} (${prior.start} – ${prior.end}). Pilih tanggal lain.`,
         );
       return tx.payroll.create({ data: { ...data, coachName: coach.name } });
     });
@@ -82,6 +97,16 @@ export class PayrollController {
           throw new ConflictException("Honor sudah dibayar pada tanggal lain.");
         return payroll.expense;
       }
+      // Older recaps may overlap. Serialize payments for each coach, even
+      // when two admins pay different recaps at the same time.
+      await tx.$queryRaw`SELECT id FROM "Coach" WHERE id=${payroll.coachId} FOR UPDATE`;
+      const paid = await tx.payroll.findFirst({
+        where: { ...overlappingPeriod(payroll), expense: { isNot: null } },
+      });
+      if (paid)
+        throw new ConflictException(
+          `Sebagian atau seluruh periode ini sudah dibayar melalui rekap #${paid.id} (${paid.start} – ${paid.end}).`,
+        );
       return tx.expense.create({ data: { payrollId, date: payment.date } });
     });
   }

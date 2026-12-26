@@ -1,18 +1,29 @@
 import { ConflictException } from "@nestjs/common";
-import type { Booking, Prisma } from "@prisma/client";
+import type { Booking, Lesson, Prisma } from "@prisma/client";
 import { consumesCredit, dayInJakarta, type Status } from "../shared/workflow";
 import { checkPass } from "./removal";
+import { checkSchedule, lockSchedules } from "./scheduling";
 
 // Callers hold the lesson lock and validate who may make this transition.
 export async function recordAttendance(
   tx: Prisma.TransactionClient,
   booking: Booking,
   status: Status,
+  lockedLesson?: Lesson,
 ) {
   if (booking.status === status) return;
   const charged = consumesCredit(status);
   const delta = Number(booking.charged) - Number(charged);
-  await checkPass(tx, booking.passId);
+  if (!lockedLesson) await lockSchedules(tx, [booking.passId]);
+  const current = await checkPass(tx, booking.passId);
+  if (charged || status === "scheduled") {
+    const lesson =
+      lockedLesson ??
+      (await tx.lesson.findUniqueOrThrow({
+        where: { id: booking.lessonId },
+      }));
+    await checkSchedule(tx, current, lesson, booking, charged);
+  }
   if (status === "absent")
     await tx.pass.updateMany({
       where: { id: booking.passId, access: "active" },

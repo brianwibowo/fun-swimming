@@ -151,6 +151,7 @@ function Profile({
   const requestExit = React.useContext(DialogExit);
   if (!detail) return <p>{error || "Memuat profil…"}</p>;
   const d = detail;
+  const progress = d.bookings.filter((b) => b.status === "present" && b.progress);
   if (d.removedAt) return <p className="inset">Profil {d.name} sudah dihapus. Pulihkan lewat menu Dihapus di Data Murid untuk membukanya lagi.</p>;
   if (editing === "access")
     return (
@@ -207,18 +208,16 @@ function Profile({
       )}
       <article className="progress-print">
         <h3>Perkembangan {d.name}</h3>
-        {d.bookings
-          .filter((b) => b.progress)
-          .map((b) => (
-            <p key={b.id}>
-              <b>
-                {displayDate(b.lesson.date)} · {b.lesson.program}
-              </b>
-              <br />
-              {b.progress}
-            </p>
-          ))}
-        {!d.bookings.some((b) => b.progress) && <p>Belum ada evaluasi sesi.</p>}
+        {progress.map((b) => (
+          <p key={b.id}>
+            <b>
+              {displayDate(b.lesson.date)} · {b.lesson.program}
+            </b>
+            <br />
+            {b.progress}
+          </p>
+        ))}
+        {!progress.length && <p>Belum ada evaluasi sesi.</p>}
       </article>
       <details>
         <summary>Data pendaftaran dan jawaban WhatsApp</summary>
@@ -1188,7 +1187,6 @@ function App() {
             <ScheduleStudent
               desk={desk}
               pass={schedulingPass}
-              reload={load}
               booked={(id) =>
                 done("Murid ditambahkan ke sesi.", { type: "attendance", id })
               }
@@ -1304,6 +1302,14 @@ function App() {
           {modal.type === "invoice" && (
             <InvoiceDetail
               desk={desk}
+              schedule={(id) =>
+                setModal({
+                  type: "schedulePass",
+                  id,
+                  returnStudentId: modal.returnStudentId,
+                  returnLessonId: modal.returnLessonId,
+                })
+              }
               pay={modal.pay}
               invoice={desk.invoices.find((i) => i.id === modal.id)!}
               refresh={load}
@@ -1343,7 +1349,7 @@ function App() {
               <div hidden={modal.type !== "attendance"}>
                 {!lesson.reportVersion &&
                   lesson.coachAttendance === "scheduled" &&
-                  lesson.bookings.every((b) => b.version === 0) && (
+                  lesson.bookings.every((b) => b.status === "scheduled" && !b._count.changes) && (
                     <div className="toolbar">
                       {shortButton(
                         "Edit jadwal",
@@ -1353,6 +1359,7 @@ function App() {
                     </div>
                   )}
                 <Attendance
+                  key={lesson.id}
                   desk={desk}
                   lesson={lesson}
                   refresh={(m, id) =>

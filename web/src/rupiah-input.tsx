@@ -2,6 +2,7 @@ import { useRef, type ChangeEvent, type Ref } from "react";
 
 const grouping = new Intl.NumberFormat("id-ID");
 const maximum = 2_000_000_000;
+const grouped = /^\d{1,3}(?:\.\d{3})+$/;
 
 export function parseRupiah(value: string) {
   return Number(value.replaceAll(".", ""));
@@ -27,6 +28,7 @@ export function RupiahInput({
   const initial =
     defaultValue === undefined ? "" : grouping.format(defaultValue);
   const previous = useRef(initial);
+  const incompleteGroup = useRef(false);
 
   function format(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
@@ -36,6 +38,7 @@ export function RupiahInput({
 
     // Backspace and Delete should remove a digit even next to a separator.
     if (
+      !incompleteGroup.current &&
       (inputType === "deleteContentBackward" ||
         inputType === "deleteContentForward") &&
       previous.current === text.slice(0, cursor) + "." + text.slice(cursor)
@@ -48,11 +51,16 @@ export function RupiahInput({
       .trim()
       .replace(/^rp\s*/i, "")
       .replace(/,00$/, "");
-    const pasted = inputType === "insertFromPaste" || (data?.length ?? 0) > 1;
-    if (
-      !/^[\d.]*$/.test(value) ||
-      (pasted && value.includes(".") && !/^\d{1,3}(?:\.\d{3})+$/.test(value))
-    ) {
+    // A manually entered separator must have three digits after it before
+    // submission. Automatically inserted separators still reflow as usual.
+    const explicit =
+      incompleteGroup.current ||
+      data?.includes(".") ||
+      inputType === "insertFromPaste" ||
+      (data?.length ?? 0) > 1;
+    incompleteGroup.current =
+      explicit && value.includes(".") && !grouped.test(value);
+    if (!/^[\d.]*$/.test(value) || incompleteGroup.current) {
       const error = "Masukkan rupiah bulat, misalnya 7.000.000.";
       input.setCustomValidity(error);
       onValueChange?.(undefined, error);

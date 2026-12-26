@@ -25,6 +25,8 @@ async function tableAction(locator) {
 }
 
 async function checkDrawer(page) {
+  // Keyboard input and focus assertions must run in the active role's tab.
+  await page.bringToFront();
   const toggle = page.getByRole("button", { name: "Menu", exact: true });
   await toggle.focus();
   await page.keyboard.press("Enter");

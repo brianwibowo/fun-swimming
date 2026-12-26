@@ -47,11 +47,9 @@ test(
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const data = await res.json();
-      assert.equal(
-        res.status,
-        expected,
-        method + " " + path + " " + JSON.stringify(data),
-      );
+      const context = method + " " + path + " " + JSON.stringify(data);
+      if (Array.isArray(expected)) assert.ok(expected.includes(res.status), context);
+      else assert.equal(res.status, expected, context);
       if (path === "auth/login" && res.ok)
         cookie = res.headers.get("set-cookie").split(";")[0];
       return data;
@@ -243,8 +241,10 @@ test(
           time: "09:00",
           groupName: "Grup A",
         });
-      const first = await schedule("2025-03-01"),
-        second = await schedule("2025-03-02");
+      const day = (offset) => new Date(Date.now() + 7 * 3600000 + offset * 86400000)
+        .toISOString().slice(0, 10);
+      const first = await schedule(day(-2)),
+        second = await schedule(day(-1));
       assert.equal(first.location, "Kolam Uji");
       assert.equal(first.duration, 45);
       await call(
@@ -291,7 +291,7 @@ test(
       const request = {
         studentId: a,
         planId: program.id,
-        start: "2025-03-01",
+        start: first.date,
         bill: { amount: 85000, due: "2099-01-01" },
         requestKey: randomUUID(),
       };
@@ -303,7 +303,7 @@ test(
       assert.equal(invoice.amount, 85000);
       const payment = {
         amount: 25000,
-        date: "2025-03-01",
+        date: first.date,
         method: "Transfer",
         reference: key,
         requestKey: randomUUID(),
@@ -460,6 +460,18 @@ test(
         (await call("desk")).invoices.find((x) => x.id === existing.id).passId,
       );
       const transfer = { targetId: second.id, version: 1 };
+      const movePath = "bookings/" + session.id + "/move";
+      await call(movePath, "POST", transfer, 409);
+      assert.equal(await bal(issued.id), 3);
+      // A replacement must still be open. Make the edited session cover the
+      // current WIB half-day so attendance can be recorded immediately.
+      const hour = new Date(Date.now() + 7 * 3600000).getUTCHours();
+      await call("lessons/" + second.id, "PUT", {
+        coachId: coach.id,
+        date: day(0),
+        time: hour < 12 ? "00:00" : "12:00",
+        duration: 720,
+      });
       const moved = await call(
         "bookings/" + session.id + "/move",
         "POST",
@@ -663,6 +675,9 @@ test(
           403,
         );
         await call("service-bookings", "POST", reserve, 403);
+        await call("bookings/" + booked.id + "/pass", "PUT", {
+          passId: futurePass.id, version: 0,
+        }, 403);
         const portal = await call("portal");
         if (role === "coach") {
           assert.ok(
@@ -1045,6 +1060,7 @@ test(
         password: recoveredPassword,
       });
       await checkRemoval({ call, student, silver, randomUUID });
+      await checkScheduling({ call, db, student, planId: silver.id, day });
       await call("auth/logout", "POST", {});
       await call("desk", "GET", undefined, 401);
     } finally {
@@ -1060,6 +1076,97 @@ test(
     }
   },
 );
+
+async function checkScheduling({ call, db, student, planId, day }) {
+  const pupil = await student("Cek jadwal");
+  const other = await student("Anggota lain");
+  const issue = (studentId = pupil) =>
+    call("passes", "POST", { planId, studentId, start: day(-2) });
+  const first = await issue(), next = await issue(), unrelated = await issue(other);
+  assert.equal(first.remaining, 1);
+  const fields = { planId, date: day(2), duration: 60 };
+  const session = (time) => call("lessons", "POST", { ...fields, time });
+  const assign = (lesson, pass, expected) => call(
+    "lessons/" + lesson.id + "/bookings", "POST", { passId: pass.id }, expected,
+  );
+  const left = await session("08:00"), right = await session("08:45");
+  const [a, b] = await Promise.all([
+    assign(left, first, [201, 409]),
+    assign(right, next, [201, 409]),
+  ]);
+  assert.deepEqual([a.statusCode ?? 201, b.statusCode ?? 201].sort(), [201, 409]);
+  const winner = a.id ? a : b;
+  const used = a.id ? first : next;
+  const free = a.id ? next : first;
+  const blocked = a.id ? right : left;
+  await assign(blocked, free, 409);
+  const edge = await session(a.id ? "09:00" : "09:45");
+  await assign(edge, used, 409);
+  const adjacent = await assign(edge, free);
+  await call("lessons/" + edge.id, "PUT", { ...fields, time: "08:35" }, 409);
+  const move = { targetId: blocked.id, version: 0 };
+  await call("bookings/" + adjacent.id + "/move", "POST", move, 409);
+  const swap = (id, pass, version, expected) => call(
+    "bookings/" + id + "/pass", "PUT", { passId: pass.id, version }, expected,
+  );
+  await swap(winner.id, unrelated, 0, 400);
+  await swap(winner.id, free, 0, 409);
+  const replacement = await issue();
+  const group = await call("groups", "POST", {
+    name: "Uji serentak", location: "Kolam",
+    program: replacement.program, studentIds: [other, pupil],
+  });
+  const count = await db.lesson.count();
+  await call("lessons", "POST", {
+    ...fields, groupId: group.id, time: "08:30", memberPassIds: [unrelated.id, replacement.id],
+  }, 409);
+  await call("lessons", "POST", {
+    ...fields, time: "08:30", singlePassId: replacement.id,
+  }, 409);
+  assert.equal(await db.lesson.count(), count);
+
+  // Existing data can contain a confirmed class linked to a depleted pass.
+  await db.pass.update({ where: { id: used.id }, data: { remaining: 0 } });
+  const confirm = "bookings/" + winner.id + "/confirm";
+  await call(confirm, "POST", {}, 409);
+  await swap(winner.id, replacement, 1, 409);
+  const fixed = await swap(winner.id, replacement, 0);
+  assert.equal(fixed.passId, replacement.id);
+  assert.equal(fixed.version, 1);
+  const edit = "lessons/" + fixed.lessonId;
+  await call(edit, "PUT", { ...fields, date: day(-1), time: "12:00" }, 409);
+  await call(edit, "PUT", { ...fields, time: "06:00" });
+  await call(confirm, "POST");
+  await call(confirm, "POST");
+  assert.equal((await db.pass.findUniqueOrThrow({ where: { id: replacement.id } })).remaining, 1);
+
+  // Distinct, non-overlapping classes still compete for the last credit.
+  const last = await issue();
+  const race = await Promise.all(["12:00", "13:00"].map((time) =>
+    call("lessons", "POST", { ...fields, time, singlePassId: last.id }, [201, 409]),
+  ));
+  assert.deepEqual(race.map((r) => r.statusCode ?? 201).sort(), [201, 409]);
+  assert.equal(await db.booking.count({ where: { passId: last.id } }), 1);
+  assert.equal(await db.lesson.count(), count + 1);
+
+  // Legacy overlaps on separate passes cannot debit twice, even simultaneously.
+  const old = await Promise.all(["15:00", "15:30"].map(async (time) => {
+    const pass = await issue();
+    const lesson = await call("lessons", "POST", { ...fields, time, date: day(-1) });
+    return db.booking.create({ data: {
+      lessonId: lesson.id, studentId: pupil, passId: pass.id,
+    } });
+  }));
+  const attend = (booking) => call("lessons/" + booking.lessonId + "/attendance", "PUT", {
+    entries: [{ bookingId: booking.id, status: "present", version: 0 }],
+  }, [200, 409]);
+  const results = await Promise.all(old.map(attend));
+  assert.deepEqual(results.map((r) => r.statusCode ?? 200).sort(), [200, 409]);
+  const charges = await db.change.count({
+    where: { bookingId: { in: old.map((o) => o.id) }, delta: -1 },
+  });
+  assert.equal(charges, 1);
+}
 
 async function checkRemoval({ call, student, silver, randomUUID }) {
   const remove = (path, expected = 200) => call(path, "DELETE", {}, expected);

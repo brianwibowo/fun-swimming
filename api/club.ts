@@ -18,6 +18,8 @@ import { confirmationDeadline, PassAccess } from "./pass-access";
 import { Db } from "./db";
 import { assignment, resolveCoach } from "./groups";
 import { checkPass, checkStudents } from "./removal";
+import { checkSchedule, lockSchedules } from "./scheduling";
+import { overlaps } from "../shared/schedule";
 import { billFields, invoiceData } from "./operations";
 import {
   AdminGuard,
@@ -52,6 +54,7 @@ const lessonInput = z.object({
   groupId: id.nullable().optional(),
   groupVersion: z.number().int().nonnegative().optional(),
   memberPassIds: z.array(id).max(200).default([]),
+  singlePassId: id.optional(),
   location: label.optional(),
   duration: z.number().int().min(1).max(720).optional(),
   groupName: z.string().trim().max(180).optional(),
@@ -85,6 +88,7 @@ export const lessonView = {
   bookings: {
     orderBy: { id: "asc" },
     include: {
+      _count: { select: { changes: true } },
       evaluation: true,
       student: {
         select: {
@@ -367,20 +371,28 @@ export class ClubController {
   }
   private saveLesson(body: unknown, lessonId?: number) {
     const data = lessonInput.extend({ planId: id.optional() }).parse(body);
+    if (
+      (lessonId && (data.singlePassId || data.memberPassIds.length)) ||
+      (data.singlePassId && data.memberPassIds.length)
+    )
+      throw new BadRequestException("Periksa kembali peserta pertemuan.");
     return this.db.$transaction(async (tx) => {
       if (lessonId)
         await tx.$queryRaw`SELECT id FROM "Lesson" WHERE id=${lessonId} FOR UPDATE`;
       const old = lessonId
         ? await tx.lesson.findUniqueOrThrow({
             where: { id: lessonId },
-            include: { bookings: { include: { pass: true } } },
+            include: {
+              bookings: { include: { pass: true, _count: { select: { changes: true } } } },
+            },
           })
         : null;
       if (
         old &&
         (old.reportVersion ||
           old.coachAttendance !== "scheduled" ||
-          old.bookings.some((b) => b.version > 0))
+          // A pass reassignment also bumps the version, but is not attendance.
+          old.bookings.some((b) => b.status !== "scheduled" || b._count.changes > 0))
       )
         throw new ConflictException(
           "Pertemuan sudah memiliki riwayat absensi atau laporan.",
@@ -442,9 +454,7 @@ export class ClubController {
             },
       );
       const duration = data.duration ?? old?.duration ?? plan?.duration ?? 60;
-      const minutes = (time: string) =>
-        Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-      const from = minutes(data.time);
+      const from = Number(data.time.slice(0, 2)) * 60 + Number(data.time.slice(3));
       if (from + duration > 1440)
         throw new BadRequestException("Pertemuan melewati pergantian hari.");
       const peers = !selected.coachId
@@ -456,13 +466,7 @@ export class ClubController {
               ...(lessonId ? { id: { not: lessonId } } : {}),
             },
           });
-      if (
-        peers.some(
-          (l) =>
-            minutes(l.time) < from + duration &&
-            minutes(l.time) + l.duration > from,
-        )
-      )
+      if (peers.some((l) => overlaps(l, { date: data.date, time: data.time, duration })))
         throw new ConflictException(
           "Jadwal pelatih bertabrakan dengan pertemuan lain.",
         );
@@ -509,8 +513,14 @@ export class ClubController {
       ) {
         // A previously unrecorded lesson can move from the past to a new date.
         // Do not put a removed student or membership back on the agenda.
-        for (const b of old.bookings.sort((a, b) => a.passId - b.passId)) {
-          if (b.status === "scheduled") await checkPass(tx, b.passId);
+        const roster = old.bookings.filter((b) => b.status === "scheduled");
+        const deadline = confirmationDeadline(values);
+        if (roster.length && confirmationDeadline(old) && !deadline)
+          throw new ConflictException("Tidak dapat memindahkan peserta ke jadwal yang sudah selesai.");
+        await lockSchedules(tx, roster.map((b) => b.passId));
+        for (const b of roster) {
+          const pass = await checkPass(tx, b.passId);
+          await checkSchedule(tx, pass, values, b);
         }
         await tx.reminder.updateMany({
           where: {
@@ -521,27 +531,33 @@ export class ClubController {
         });
         await tx.booking.updateMany({
           where: { lessonId: old.id, status: "scheduled" },
-          data: { confirmedAt: null, confirmBy: confirmationDeadline(values) },
+          data: { confirmedAt: null, confirmBy: deadline },
         });
       }
       if (old) return tx.lesson.update({ where: { id: old.id }, data: values });
       const lesson = await tx.lesson.create({ data: values });
-      if (data.memberPassIds.length) {
-        if (!group || data.memberPassIds.length > capacity)
+      const ids = data.singlePassId ? [data.singlePassId] : data.memberPassIds;
+      if (ids.length) {
+        if ((!group && !data.singlePassId) || ids.length > capacity)
           throw new BadRequestException("Periksa kapasitas atau pilihan grup.");
-        const members = new Set(group.members.map((m) => m.studentId));
+        const deadline = confirmationDeadline(lesson);
+        if (data.singlePassId && !deadline)
+          throw new ConflictException("Pilih pertemuan yang belum selesai.");
+        const members = new Set(group?.members.map((m) => m.studentId));
+        await lockSchedules(tx, ids);
         const bookings = [];
-        for (const passId of data.memberPassIds.sort((a, b) => a - b)) {
+        for (const passId of ids) {
           const pass = await eligiblePass(tx, passId, lesson);
-          if (!members.delete(pass.studentId))
+          if (!data.singlePassId && !members.delete(pass.studentId))
             throw new BadRequestException(
               "Pilih satu paket untuk setiap anggota grup.",
             );
+          await checkSchedule(tx, pass, lesson);
           bookings.push({
             passId,
             lessonId: lesson.id,
             studentId: pass.studentId,
-            confirmBy: confirmationDeadline(lesson),
+            confirmBy: deadline,
           });
         }
         await tx.booking.createMany({ data: bookings });
@@ -566,9 +582,11 @@ export class ClubController {
           },
         },
       });
+      await lockSchedules(tx, [passId]);
       const pass = await eligiblePass(tx, passId, lesson);
       if (lesson._count.bookings >= lesson.capacity)
         throw new ConflictException("Kelas sudah penuh.");
+      await checkSchedule(tx, pass, lesson);
       return tx.booking.create({
         data: {
           lessonId,
@@ -576,6 +594,37 @@ export class ClubController {
           studentId: pass.studentId,
           confirmBy: confirmationDeadline(lesson),
         },
+      });
+    });
+  }
+  @Put("bookings/:id/pass")
+  changeBookingPass(@Param("id", ParseIntPipe) bookingId: number, @Body() body: unknown) {
+    const { passId, version } = bookingInput
+      .extend({ version: z.number().int().nonnegative() })
+      .parse(body);
+    return this.db.$transaction(async (tx) => {
+      const { lessonId } = await tx.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        select: { lessonId: true },
+      });
+      await tx.$queryRaw`SELECT id FROM "Lesson" WHERE id=${lessonId} FOR UPDATE`;
+      const booking = await tx.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        include: { lesson: true },
+      });
+      if (booking.status !== "scheduled" || booking.charged)
+        throw new ConflictException("Hanya paket sesi terjadwal yang dapat diganti.");
+      if (booking.passId === passId) return booking;
+      if (booking.version !== version)
+        throw new ConflictException("Jadwal atau paket telah berubah. Muat ulang sesi.");
+      await lockSchedules(tx, [booking.passId, passId]);
+      const pass = await eligiblePass(tx, passId, booking.lesson);
+      if (pass.studentId !== booking.studentId)
+        throw new BadRequestException("Paket bukan milik murid ini.");
+      await checkSchedule(tx, pass, booking.lesson, booking);
+      return tx.booking.update({
+        where: { id: bookingId },
+        data: { passId, version: { increment: 1 } },
       });
     });
   }
@@ -604,17 +653,11 @@ export class ClubController {
         where: { id: targetId },
         include: { bookings: true },
       });
+      const deadline = confirmationDeadline(target);
+      if (!deadline) throw new ConflictException("Pertemuan pengganti sudah selesai.");
+      await lockSchedules(tx, [source.passId]);
       const pass = await checkPass(tx, source.passId);
-      if (
-        pass.access !== "active" ||
-        target.program !== pass.program ||
-        pass.start > target.date ||
-        (pass.end && pass.end < target.date) ||
-        (!pass.remaining && !source.charged)
-      )
-        throw new ConflictException(
-          "Paket tidak berlaku pada pertemuan tujuan.",
-        );
+      await checkSchedule(tx, pass, target, source);
       if (
         target.bookings.some((b) => b.studentId === source.studentId) ||
         target.bookings.filter(
@@ -652,7 +695,7 @@ export class ClubController {
           studentId: source.studentId,
           passId: pass.id,
           replacesId: source.id,
-          confirmBy: confirmationDeadline(target),
+          confirmBy: deadline,
         },
       });
     });
@@ -731,6 +774,7 @@ export class ClubController {
       ).length;
       if (occupied > lesson.capacity)
         throw new ConflictException("Koreksi melebihi kapasitas kelas.");
+      await lockSchedules(tx, changes.map(({ booking }) => booking.passId));
       for (const { entry, booking } of changes) {
         const charged = consumesCredit(entry.status);
         if (
@@ -739,7 +783,7 @@ export class ClubController {
             Date.now()
         )
           throw new BadRequestException("Jadwal latihan belum dimulai.");
-        await recordAttendance(tx, booking, entry.status);
+        await recordAttendance(tx, booking, entry.status, lesson);
       }
       return { ok: true };
     });

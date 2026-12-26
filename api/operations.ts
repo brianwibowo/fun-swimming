@@ -1,4 +1,5 @@
 import { recordAttendance } from "./attendance";
+import { lockSchedules } from "./scheduling";
 import {
   evaluationInput,
   date as localDate,
@@ -97,6 +98,23 @@ export class OperationsController {
         where: { id, removedAt: null },
         data,
       });
+      // Assignment also locks this coach, so a new class cannot slip past this check.
+      if (!data.active) {
+        const upcoming = await tx.lesson.findMany({
+          where: { coachId: id, date: { gte: dayInJakarta() } },
+          select: { date: true, time: true, duration: true },
+          orderBy: [{ date: "asc" }, { time: "asc" }],
+        });
+        const now = Date.now();
+        const next = upcoming.find((l) =>
+          Date.parse(l.date + "T" + l.time + ":00+07:00") + l.duration * 60000 > now,
+        );
+        if (next)
+          throw new ConflictException(
+            "Pelatih masih bertugas pada " + next.date + " pukul " + next.time +
+              " WIB. Selesaikan sesi atau alihkan penugasan di Jadwal & Sesi sebelum menonaktifkan pelatih.",
+          );
+      }
       await tx.lesson.updateMany({
         where: { coachId: id, reportVersion: 0 },
         data: { coach: coach.name },
@@ -204,6 +222,9 @@ export class OperationsController {
         data.progress.some((e) => !l.bookings.some((b) => b.id === e.bookingId))
       )
         throw new BadRequestException("Periksa daftar peserta pertemuan.");
+      await lockSchedules(tx, l.bookings
+        .filter((b) => entries.get(b.id)?.attendance)
+        .map((b) => b.passId));
       for (const b of l.bookings.sort((a, b) => a.passId - b.passId)) {
         const e = entries.get(b.id);
         if (!e) continue;
@@ -215,7 +236,7 @@ export class OperationsController {
             throw new ConflictException(
               "Absensi telah berubah. Muat ulang pertemuan.",
             );
-          await recordAttendance(tx, b, e.attendance.status);
+          await recordAttendance(tx, b, e.attendance.status, l);
         }
         const present = (e.attendance?.status ?? b.status) === "present";
         if (!present && (e.text || e.evaluation))

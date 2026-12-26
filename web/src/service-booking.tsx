@@ -5,6 +5,8 @@ import { Field, Form } from "./forms";
 import { Panel, Table, StatusBadge, shortButton } from "./club-view";
 import { invoiceStatus } from "./finance";
 import { ServiceThumbnail } from "./service-thumbnail";
+import { parseRupiah, RupiahInput } from "./rupiah-input";
+import { coachConflict, reservationSchedule } from "./reservations";
 export function ServiceBooking({
   plan,
   desk,
@@ -17,6 +19,10 @@ export function ServiceBooking({
   const [studentId, choose] = useState(""),
     [key] = useState(() => crypto.randomUUID());
   const student = desk.students.find((s) => String(s.id) === studentId);
+  const [date, setDate] = useState(() => dayInJakarta());
+  const [time, setTime] = useState("");
+  const [coachId, setCoachId] = useState(0);
+  const conflict = coachConflict(desk, plan, coachId, date, time);
   return (
     <Form
       label="Simpan booking layanan"
@@ -33,7 +39,7 @@ export function ServiceBooking({
           coachId: v.coach ? +v.coach : undefined,
           location: v.location,
           notes: v.notes,
-          amount: +v.amount,
+          amount: parseRupiah(v.amount),
         });
         await saved(r.id);
       }}
@@ -42,18 +48,13 @@ export function ServiceBooking({
         <ServiceThumbnail plan={plan} />
         <div>
           <strong>{plan.name}</strong>
-          <p>{plan.credits} sesi · {rupiah(plan.price)}</p>
+          <p>
+            {plan.credits} sesi · {rupiah(plan.price)}
+          </p>
         </div>
       </div>
       <Field label="Nominal tagihan (Rp)">
-        <input
-          type="number"
-          name="amount"
-          min={0}
-          max={2000000000}
-          required
-          defaultValue={plan.price}
-        />
+        <RupiahInput name="amount" defaultValue={plan.price} />
       </Field>
       <Field label="Ambil dari data murid">
         <select value={studentId} onChange={(e) => choose(e.target.value)}>
@@ -86,21 +87,36 @@ export function ServiceBooking({
           />
         </Field>
       </div>
+      <p className="inset">
+        Booking ini membuat invoice. Waktu yang diminta belum mengunci slot.
+        Jadwalkan sesi dari detail invoice setelah profil murid tertaut.
+      </p>
       <div className="pair">
         <Field label="Tanggal layanan">
           <input
             type="date"
             name="date"
             required
-            defaultValue={dayInJakarta()}
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
           />
         </Field>
         <Field label="Jam mulai (WIB)">
-          <input type="time" name="time" required />
+          <input
+            type="time"
+            name="time"
+            required
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+          />
         </Field>
       </div>
       <Field label="Pelatih">
-        <select name="coach">
+        <select
+          name="coach"
+          value={coachId || ""}
+          onChange={(e) => setCoachId(Number(e.target.value))}
+        >
           <option value="">Ditentukan kemudian</option>
           {desk.coaches
             .filter((c) => c.active)
@@ -111,6 +127,12 @@ export function ServiceBooking({
             ))}
         </select>
       </Field>
+      {conflict && (
+        <p role="alert" className="error">
+          {conflict} Pilih waktu atau pelatih lain, atau simpan sebagai
+          permintaan tanpa kepastian slot.
+        </p>
+      )}
       <Field label="Lokasi">
         <input name="location" defaultValue={desk.settings.location} required />
       </Field>
@@ -127,12 +149,21 @@ export function RecentBookings({
   desk: Desk;
   open: (id: number) => void;
 }) {
+  const schedule = reservationSchedule(desk);
   return (
     <Panel title="Booking layanan terbaru">
       <Table
         rows={desk.invoices.filter((i) => i.reservation)}
         filters={[]}
-        heads={["Peserta", "Layanan", "Jadwal layanan", "Tagihan", "Status pembayaran", ""]}
+        heads={[
+          "Peserta",
+          "Layanan",
+          "Waktu permintaan",
+          "Status jadwal",
+          "Tagihan",
+          "Status pembayaran",
+          "",
+        ]}
         empty="Belum ada booking layanan."
       >
         {(i) => (
@@ -142,8 +173,11 @@ export function RecentBookings({
             <td>
               {displayDate(i.reservation!.date)} · {i.reservation!.time}
             </td>
+            <td>{!i.cancelled ? schedule(i).label : "—"}</td>
             <td>{rupiah(i.amount)}</td>
-            <td><StatusBadge label={invoiceStatus(i)} /></td>
+            <td>
+              <StatusBadge label={invoiceStatus(i)} />
+            </td>
             <td>{shortButton("Detail pembayaran", () => open(i.id))}</td>
           </tr>
         )}

@@ -41,6 +41,15 @@ function portalRoute(coach: boolean) {
   return "dashboard";
 }
 
+type FamilySelection = { childId?: number; bookingId?: number };
+
+// Keep a tab's current profile and report on reload and back/forward.
+// IDs are resolved only against the signed-in family's current portal data.
+function familySelection(accountId: number): FamilySelection {
+  const view = window.history.state?.fscFamily;
+  return view?.accountId === accountId ? view : {};
+}
+
 export function RolePortal({
   session,
   signOut,
@@ -57,58 +66,90 @@ export function RolePortal({
   const [data, setData] = useState<Data | null>(null),
     [error, setError] = useState(""),
     [message, notify] = useState("");
-  const [childId, setChild] = useState(0);
-  const [selectedBooking, selectBooking] = useState<number>();
+  const [selection, select] = useState(() => familySelection(session.id));
+  const coachLesson =
+    coach && page.startsWith("lessons/")
+      ? page.split("/").slice(0, 3).join("/")
+      : undefined;
   const request = useRef(0);
   const reload = useCallback(async () => {
     const revision = ++request.current;
-    const data = await api<Data>("portal");
-    if (revision !== request.current) return;
-    setData(data);
-    setError("");
+    try {
+      const result = await api<Data>("portal");
+      if (revision !== request.current) return;
+      setData(result);
+      setError("");
+    } catch (e) {
+      if (revision === request.current) throw e;
+    }
   }, []);
-  useEffect(() => {
+  const refresh = useCallback(() => {
     void reload().catch((e) => setError(e.message));
+  }, [reload]);
+  useEffect(() => {
+    refresh();
+    if (!coachLesson) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [coachLesson, refresh]);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
     const navigate = () => {
       setPage(portalRoute(coach));
-
+      if (!coach) select(familySelection(session.id));
       setMobile(false);
       notify("");
     };
     window.addEventListener("hashchange", navigate);
-    return () => window.removeEventListener("hashchange", navigate);
-  }, [session.id, coach, reload]);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      request.current++;
+      window.removeEventListener("hashchange", navigate);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [session.id, coach, refresh]);
   useEffect(() => {
     if (!data?.students) return;
     let active = true;
     let timer: number;
-    const refresh = () => {
-      window.clearTimeout(timer);
+    const atBoundary = () => {
       void reload().catch(() => {
-        if (active) timer = window.setTimeout(refresh, 30000);
+        if (active) timer = window.setTimeout(atBoundary, 30000);
       });
     };
     timer = window.setTimeout(
-      refresh,
+      atBoundary,
       nextPortalRefresh(data.students) - Date.now() + 200,
     );
-    window.addEventListener("focus", refresh);
     return () => {
       active = false;
       window.clearTimeout(timer);
-      window.removeEventListener("focus", refresh);
     };
   }, [data, reload]);
-  const nav = (p: string, bookingId?: number) => {
-    selectBooking(bookingId);
-    location.hash = p;
-    setPage(p);
-
-    setMobile(false);
-  };
   const lessons = data?.lessons ?? [],
     child =
-      data?.students?.find((s) => s.id === childId) ?? data?.students?.[0];
+      data?.students?.find((s) => s.id === selection.childId) ??
+      data?.students?.[0];
+  function selectFamily(childId?: number, bookingId?: number) {
+    const view = { accountId: session.id, childId, bookingId };
+    window.history.replaceState(
+      { ...window.history.state, fscFamily: view },
+      "",
+    );
+    select(view);
+  }
+  const nav = (p: string, bookingId?: number, childId = child?.id) => {
+    location.hash = p;
+    if (!coach) selectFamily(childId, bookingId);
+    setPage(p);
+    setMobile(false);
+  };
   const saved = async (msg: string) => {
     await reload();
     notify(msg);
@@ -174,15 +215,14 @@ export function RolePortal({
             <ReminderCenter
               revision={data}
               go={async (r) => {
-                selectBooking(undefined);
                 await reload();
                 if (coach)
                   nav("lessons/" + r.lessonId + "/laporan/" + r.bookingId);
                 else {
-                  setChild(r.studentId);
                   nav(
                     r.kind === "published" ? "history" : "dashboard",
                     r.bookingId,
+                    r.studentId,
                   );
                 }
               }}
@@ -208,6 +248,12 @@ export function RolePortal({
               {message}
             </p>
           )}
+          {error && page !== "settings" && (
+            <p role="alert">
+              {data && "Gagal memperbarui data. "}
+              {error} {shortButton("Coba lagi", refresh, "accent")}
+            </p>
+          )}
           {page === "settings" ? (
             <UserSettings
               session={session}
@@ -215,17 +261,8 @@ export function RolePortal({
               signOut={signOut}
               notify={notify}
             />
-          ) : error ? (
-            <p role="alert">
-              {error}{" "}
-              {shortButton(
-                "Coba lagi",
-                () => void reload().catch((e) => setError(e.message)),
-                "accent",
-              )}
-            </p>
           ) : !data ? (
-            <p>Memuat data…</p>
+            !error && <p>Memuat data…</p>
           ) : (
             <>
               {page === "plans" ? (
@@ -240,12 +277,15 @@ export function RolePortal({
               ) : child ? (
                 <FamilyView
                   key={child.id}
-                  selectedBooking={selectedBooking}
+                  selectedBooking={
+                    child.id === selection.childId
+                      ? selection.bookingId
+                      : undefined
+                  }
                   student={child}
                   profiles={data.students ?? []}
                   selectProfile={(id) => {
-                    selectBooking(undefined);
-                    setChild(id);
+                    selectFamily(id);
                     notify("");
                   }}
                   view={

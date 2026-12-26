@@ -44,7 +44,10 @@ export class ReminderDelivery implements OnModuleInit, OnModuleDestroy {
         JOIN "AdminAccount" a ON a.id = s."accountId" AND a.active AND a.role = 'student'
         JOIN "Booking" b ON b."studentId" = s."studentId"
         JOIN "Lesson" l ON l.id = b."lessonId"
-        WHERE (b.status = 'scheduled' AND
+        JOIN "Pass" p ON p.id = b."passId"
+        WHERE (b.status = 'scheduled' AND p."removedAt" IS NULL AND
+          p.access = 'active' AND p.remaining > 0 AND
+          p.start <= l.date AND (p."end" IS NULL OR p."end" >= l.date) AND
           (l.date || ' ' || l.time)::timestamp + l.duration * interval '1 minute' > CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta')
           OR (b.status = 'present' AND b."reportedAt" IS NOT NULL)
         UNION ALL
@@ -59,9 +62,12 @@ export class ReminderDelivery implements OnModuleInit, OnModuleDestroy {
       INSERT INTO "Reminder" ("accountId", "bookingId", kind, "sentAt")
       SELECT recipient, booking, kind, sent FROM candidates c
       WHERE NOT EXISTS (SELECT 1 FROM "Reminder" r
-        WHERE r."accountId"=c.recipient AND r."bookingId"=c.booking AND r.kind=c.kind)
+        WHERE r."accountId"=c.recipient AND r."bookingId"=c.booking AND r.kind=c.kind
+          AND (c.kind <> 'published' OR r."sentAt" >= c.sent))
       ORDER BY recipient, booking, kind
-      ON CONFLICT ("accountId", "bookingId", kind) DO NOTHING
+      ON CONFLICT ("accountId", "bookingId", kind) DO UPDATE
+        SET "sentAt" = EXCLUDED."sentAt", "readAt" = NULL
+        WHERE EXCLUDED.kind = 'published' AND "Reminder"."sentAt" < EXCLUDED."sentAt"
     `.finally(() => {
       this.pending = undefined;
     });
@@ -106,6 +112,7 @@ export class RemindersController {
       JOIN "Booking" b ON b.id = r."bookingId"
       JOIN "Lesson" l ON l.id = b."lessonId"
       JOIN "Student" s ON s.id = b."studentId"
+      JOIN "Pass" p ON p.id = b."passId"
       WHERE (${role === "admin"} OR r."accountId" = ${id}) AND (
         (r.kind = 'incomplete' AND a.role = 'coach' AND a."coachId" = l."coachId"
           AND EXISTS (SELECT 1 FROM "Coach" c WHERE c.id=l."coachId" AND c.active)
@@ -116,6 +123,8 @@ export class RemindersController {
         ) AND (
           (r.kind = 'published' AND b.status = 'present' AND b."reportedAt" IS NOT NULL)
           OR (r.kind = 'schedule' AND b.status = 'scheduled' AND
+            p."removedAt" IS NULL AND p.access = 'active' AND p.remaining > 0 AND
+            p.start <= l.date AND (p."end" IS NULL OR p."end" >= l.date) AND
             (l.date || ' ' || l.time)::timestamp + l.duration * interval '1 minute' > CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta')
         ))
       )
